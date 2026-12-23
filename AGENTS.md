@@ -26,6 +26,13 @@ this is a personal fork; do **not** open PRs to upstream.
     propose a plan; no edits or state changes.
   - Act mode — model `glm-5.3-flash`: implement the approved plan,
     build, test, commit.
+  - **Act-mode stop rule:** Act works strictly within the approved plan.
+    If anything goes off-script — a test/build fails in a way the plan
+    did not anticipate, 2–3 attempts on the same problem without
+    progress, or the approach/scope needs to change — **stop**:
+    record the facts (what was tried, what was observed) and ask the
+    user to switch back to **Plan** for a corrected plan. Do not
+    improvise around an unapproved change of direction.
 
 ## Build
 
@@ -63,6 +70,27 @@ Do not test with larger models.
 - Kill leftovers before re-running: a stale `llama-server`/`llama-cli`
   holds the IPC port (`Error binding/connecting recv socket: Address already in use`).
 
+## Reference upstream (llama.cpp)
+
+This repo has **no upstream history** (single `Initial import` commit) —
+so keep a reference clone to consult instead of guessing:
+
+- Path: `/home/evm/Downloads/prima.cpp/llama.cpp-upstream` (outside the repo).
+- Created with: `git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git`
+  (full history for `git log -S`; blobs fetched on demand).
+- Checkout: tag `v1.2.0` (commit `7b923e60af`) — matches the reference
+  binary `/usr/bin/llama-cli` (build 13368). This is *new* upstream,
+  already refactored into `src/models/*.cpp` — the reference for
+  **implementations of new models** (e.g. `src/models/qwen3.cpp`).
+- The fork's code is a *pre-refactor* snapshot (single-file
+  `src/llama.cpp`, ggml kernels still in `ggml/src/ggml.c` — before the
+  ggml-cpu split). Closest matching upstream commit found:
+  `d865d1478cd4e403f82d793c2afcd0f943412f05` (2024-11-01).
+  To read old files: `git show <commit>:src/llama.cpp`; to diff:
+  `git diff <commit> -- ggml/src/ggml.c`.
+- Rule: when porting a new model or facing suspicious behavior,
+  **compare against upstream source**, don't guess from memory.
+
 ## Gotchas (learned the hard way)
 
 - `gpu_props` (common/profiler.h) is serialized **manually** in
@@ -83,6 +111,25 @@ Do not test with larger models.
   localhost testing artifact, not a bug.
 - `-ngl 0` means "auto" (not CPU-only); a CPU-only master is configured
   via manual `-lw` layer windows.
+- `-fa` is a flag **without a value** (`-fa 1` is invalid; use `-fa` /
+  `-fa off` depending on the binary's arg parser).
+- Default `-c 32768` exceeds VRAM on small GPUs (e.g. 3.7 GB alloc
+  failure on RX 550) — test with explicit `-c 512/1024/2048`.
+- Background `make`: run via `nohup ... & disown` and **verify the
+  binary's timestamp** before testing — stale `llama-cli`/`llama-eval-callback`
+  binaries have produced invalid bisection results.
+- `llama-eval-callback` in this fork prints `ggml_debug:` lines (upstream
+  prints `common_debug_cb_eval:`); compare per-op tensors by op + dims,
+  block sums if element order differs.
+- **`Vcur` must stay 2D** `{n_embd_v_gqa, n_tokens}` when passed into
+  `llm_build_kv_store`: the fork's (old-upstream-era) non-FA path does
+  `ggml_transpose` + `ggml_cpy` into a 2D view, and a 3D `Vcur`
+  `{head_dim, n_head_kv, n_tokens}` silently scrambles the V cache
+  (`assert` is compiled out in release). Upstream PR #12828 reshapes
+  `Vcur` because newer upstream kv-cache reshapes to 2D itself — the
+  fork does not. FA path tolerates 3D `Vcur` (flat order identical),
+  which is why FA-only testing hid this bug. `llm_build_kv_store` now
+  reshapes defensively + `GGML_ASSERT`s.
 
 ## Conventions
 
