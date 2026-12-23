@@ -1765,7 +1765,7 @@ struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
             dev_info.rank = params.rank;
             dev_info.next_ip = params.next_node_ip.c_str();
             if (n_world > 1) {
-                llama_profile_device(&dev_info, model, ml, params.gpu_mem, params.n_predict, params.n_ctx, params.cpuparams.n_threads, params.flash_attn);
+                llama_profile_device(&dev_info, model, ml, params.gpu_mem, params.n_predict, params.n_ctx, params.cpuparams.n_threads, params.flash_attn, params.main_gpu);
             }
         }
 

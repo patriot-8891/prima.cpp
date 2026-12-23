@@ -441,7 +441,8 @@ extern "C" {
                                       int   n_predict,
                                       int   n_ctx,
                                       int   n_threads,
-                                     bool   flash_attn);
+                                     bool   flash_attn,
+                                      int   gpu_device);
 
     LLAMA_API ggml_backend_buffer_type_t llama_dev_buffer_type(struct llama_model * model, int device);
 

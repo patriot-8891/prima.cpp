@@ -2,6 +2,9 @@
 #include "profiler.h"
 #include "ggml.h"
 #include "ggml-backend.h"
+#if defined(GGML_USE_VULKAN)
+#  include "ggml-vulkan.h"
+#endif
 #include "llama.h"
 #include <sys/stat.h>
 
@@ -162,7 +165,8 @@ uint32_t device_cpu_cores() {
     return core_count;
 }
 
-static float device_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, enum profiler_backend_type btype, int n_threads) {
+static float device_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, enum profiler_backend_type btype, int n_threads, int device) {
+    (void)device; // only used by the Vulkan backend
     int n_repeat = 1;
     int n_embd   = std::min(llama_n_embd(model), 4096);
 
@@ -199,6 +203,11 @@ static float device_flops(struct llama_model * model, enum ggml_type src0t, enum
         case PROFILER_BACKEND_TYPE_CUDA:
 #ifdef GGML_USE_CUDA
             backend = ggml_backend_cuda_init(0);
+#endif
+            break;
+        case PROFILER_BACKEND_TYPE_VULKAN:
+#ifdef GGML_USE_VULKAN
+            backend = ggml_backend_vk_init(device);
 #endif
             break;
     }
@@ -302,14 +311,14 @@ static float device_flops(struct llama_model * model, enum ggml_type src0t, enum
 }
 
 float device_cpu_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int n_threads) {
-    return device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_CPU, n_threads);
+    return device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_CPU, n_threads, 0);
 }
 
 float device_metal_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t) {
     float flops = 0.0f;
 
 #ifdef GGML_USE_METAL
-    flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_METAL, 4);
+    flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_METAL, 4, 0);
 #endif
 
     (void)model;
@@ -322,12 +331,26 @@ float device_cuda_flops(struct llama_model * model, enum ggml_type src0t, enum g
     float flops = 0.0f;
 
 #ifdef GGML_USE_CUDA
-    flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_CUDA, 4);
+    flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_CUDA, 4, 0);
 #endif
 
     (void)model;
     (void)src0t;
     (void)src1t;
+    return flops;
+}
+
+float device_vulkan_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int device) {
+    float flops = 0.0f;
+
+#ifdef GGML_USE_VULKAN
+    flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_VULKAN, 4, device);
+#endif
+
+    (void)model;
+    (void)src0t;
+    (void)src1t;
+    (void)device;
     return flops;
 }
 
@@ -1119,9 +1142,11 @@ float device_memory_bw(int n_thread) {
     return static_cast<float>(bandwidth);
 }
 
-static float device_read_vram_bw(enum profiler_backend_type btype) {
+static float device_read_vram_bw(enum profiler_backend_type btype, int device) {
     const int n_embd = 8192;
     std::vector<float> matrix_A(n_embd * n_embd, 1.0f);
+
+    (void)device; // only used by the Vulkan backend
 
     ggml_backend_t backend = NULL;
     switch (btype) {
@@ -1133,6 +1158,11 @@ static float device_read_vram_bw(enum profiler_backend_type btype) {
         case PROFILER_BACKEND_TYPE_CUDA:
 #ifdef GGML_USE_CUDA
             backend = ggml_backend_cuda_init(0);
+#endif
+            break;
+        case PROFILER_BACKEND_TYPE_VULKAN:
+#ifdef GGML_USE_VULKAN
+            backend = ggml_backend_vk_init(device);
 #endif
             break;
         case PROFILER_BACKEND_TYPE_CPU:
@@ -1152,7 +1182,16 @@ static float device_read_vram_bw(enum profiler_backend_type btype) {
     struct ggml_context * ctx = ggml_init(params);
 
     struct ggml_tensor * tensor_a = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n_embd, n_embd);
+#if defined(GGML_USE_VULKAN)
+    // the Vulkan backend validates every op in the graph and GGML_OP_READ is a pseudo op
+    // that is not implemented there; use a dup (copy) instead and count both the read
+    // and the write bytes
+    const bool vulkan_bw = (btype == PROFILER_BACKEND_TYPE_VULKAN);
+    tensor_a->op = vulkan_bw ? GGML_OP_NONE : GGML_OP_READ;
+#else
+    const bool vulkan_bw = false;
     tensor_a->op = GGML_OP_READ;
+#endif
 
     ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
 
@@ -1169,7 +1208,12 @@ static float device_read_vram_bw(enum profiler_backend_type btype) {
         ctx_cgraph = ggml_init(params0);
 
         gf = ggml_new_graph(ctx_cgraph);
-        ggml_build_forward_expand(gf, tensor_a);
+        if (vulkan_bw) {
+            struct ggml_tensor * cur = ggml_dup(ctx_cgraph, tensor_a);
+            ggml_build_forward_expand(gf, cur);
+        } else {
+            ggml_build_forward_expand(gf, tensor_a);
+        }
     }
 
     ggml_gallocr_t allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
@@ -1181,6 +1225,9 @@ static float device_read_vram_bw(enum profiler_backend_type btype) {
 
     double elapsed_s = ((double)t_end - (double)t_start) / 1e6;
     size_t total_bytes = n_embd * n_embd * sizeof(float);
+    if (vulkan_bw) {
+        total_bytes *= 2; // dup reads the source and writes the destination
+    }
     float bandwidth = (total_bytes / elapsed_s) / 1e9; // GB/s
 
     ggml_free(ctx_cgraph);
@@ -1212,8 +1259,20 @@ float device_cuda_read_vram_bw() {
     return bw;
 }
 
+float device_vulkan_read_vram_bw(int device) {
+    float bw = 0.0f;
+
+#ifdef GGML_USE_VULKAN
+    bw = device_read_vram_bw(PROFILER_BACKEND_TYPE_VULKAN, device);
+#endif
+
+    (void)device;
+    return bw;
+}
+
 // return ggml_cpy delay in kvcache in ms
-static float device_mem_copy(struct llama_model * model, enum profiler_backend_type btype, int n_threads) {
+static float device_mem_copy(struct llama_model * model, enum profiler_backend_type btype, int n_threads, int device) {
+    (void)device; // only used by the Vulkan backend
     const int64_t n_embd_k_gqa  = llama_model_n_embd_k_gqa(model);
     const int64_t n_embd_v_gqa  = llama_model_n_embd_v_gqa(model);
 
@@ -1235,6 +1294,11 @@ static float device_mem_copy(struct llama_model * model, enum profiler_backend_t
         case PROFILER_BACKEND_TYPE_CUDA:
 #ifdef GGML_USE_CUDA
             backend = ggml_backend_cuda_init(0);
+#endif
+            break;
+        case PROFILER_BACKEND_TYPE_VULKAN:
+#ifdef GGML_USE_VULKAN
+            backend = ggml_backend_vk_init(device);
 #endif
             break;
     }
@@ -1307,7 +1371,7 @@ static float device_mem_copy(struct llama_model * model, enum profiler_backend_t
 }
 
 float device_cpu_mem_copy(struct llama_model * model, int n_threads) {
-    return device_mem_copy(model, PROFILER_BACKEND_TYPE_CPU, n_threads);
+    return device_mem_copy(model, PROFILER_BACKEND_TYPE_CPU, n_threads, 0);
 }
 
 float device_metal_mem_copy(struct llama_model * model) {
@@ -1329,6 +1393,18 @@ float device_cuda_mem_copy(struct llama_model * model) {
 #endif
 
     (void)model;
+    return delay;
+}
+
+float device_vulkan_mem_copy(struct llama_model * model, int device) {
+    float delay = 0.0f;
+
+#ifdef GGML_USE_VULKAN
+    delay = device_mem_copy(model, PROFILER_BACKEND_TYPE_VULKAN, 4, device);
+#endif
+
+    (void)model;
+    (void)device;
     return delay;
 }
 
@@ -1409,6 +1485,21 @@ static float device_compute_delay(struct device_info & dev_info, int n_layers, c
     gpu_latency_per_layer += (double)n_flops.layer_iq1s_f32   / ((double)gpu.metal_flops_iq1s_f32   + EPS) / 1e9;
     gpu_latency_per_layer += (double)n_flops.layer_iq4nl_f32  / ((double)gpu.metal_flops_iq4nl_f32  + EPS) / 1e9;
     gpu_latency_per_layer += (double)n_flops.layer_iq1m_f32   / ((double)gpu.metal_flops_iq1m_f32   + EPS) / 1e9;
+#elif defined(GGML_USE_VULKAN)
+    struct gpu_props gpu = dev_info.gpu_props;
+
+    gpu_latency_per_layer += (double)n_flops.layer_f32_f32    / ((double)gpu.vulkan_flops_f32_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_f16_f32    / ((double)gpu.vulkan_flops_f16_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_q2k_f32    / ((double)gpu.vulkan_flops_q2k_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_q4k_f32    / ((double)gpu.vulkan_flops_q4k_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_q5k_f32    / ((double)gpu.vulkan_flops_q5k_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_q6k_f32    / ((double)gpu.vulkan_flops_q6k_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_iq2xxs_f32 / ((double)gpu.vulkan_flops_iq2xxs_f32 + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_q50_f32    / ((double)gpu.vulkan_flops_q50_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_q80_f32    / ((double)gpu.vulkan_flops_q80_f32    + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_iq1s_f32   / ((double)gpu.vulkan_flops_iq1s_f32   + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_iq4nl_f32  / ((double)gpu.vulkan_flops_iq4nl_f32  + EPS) / 1e9;
+    gpu_latency_per_layer += (double)n_flops.layer_iq1m_f32   / ((double)gpu.vulkan_flops_iq1m_f32   + EPS) / 1e9;
 #endif
 
     cpu_latency_per_layer += (double)n_flops.layer_f32_f32    / ((double)cpu.flops_f32_f32    + EPS) / 1e9;
@@ -1425,7 +1516,7 @@ static float device_compute_delay(struct device_info & dev_info, int n_layers, c
     cpu_latency_per_layer += (double)n_flops.layer_iq1m_f32   / ((double)cpu.flops_iq1m_f32   + EPS) / 1e9;
     double total_latency = 0.0f;
     
-#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA)
+#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN)
     total_latency += gpu_latency_per_layer * n_gpu_layers;
     total_latency += cpu_latency_per_layer * (n_layers - n_gpu_layers);
 #else
@@ -1462,7 +1553,7 @@ static float device_memory_access_delay(struct device_info & dev_info, struct ll
     int64_t cpu_kv_size;
     int64_t gpu_kv_size;
 
-#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA)
+#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN)
     llama_kv_size(&cpu_kv_size, &gpu_kv_size, model, cparams, true);
 
     int64_t vram_bytes = n_bytes.nb_layer * n_gpu_layers + gpu_kv_size;
@@ -1472,6 +1563,8 @@ static float device_memory_access_delay(struct device_info & dev_info, struct ll
     double vram_access_delay = (double)(vram_bytes) / 1e6 / dev_info.gpu_props.cuda_read_vram_bw;
 #elif GGML_USE_METAL
     double vram_access_delay = (double)(vram_bytes) / 1e6 / dev_info.gpu_props.metal_read_vram_bw;
+#elif defined(GGML_USE_VULKAN)
+    double vram_access_delay = (double)(vram_bytes) / 1e6 / dev_info.gpu_props.vulkan_read_vram_bw;
 #endif
 
     double ram_access_delay  = (double)(ram_bytes)  / 1e6 / dev_info.memory.cpu_read_ram_bw;
@@ -1584,7 +1677,7 @@ static float device_disk_access_delay(struct device_info & dev_info, struct llam
     int64_t input_bytes = n_bytes.nb_input / n_vocab; // lookup table, retrieve only n_embd elements
     cpu_total_bytes += input_bytes;
 
-#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA)
+#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN)
     cpu_total_bytes += n_bytes.nb_layer * (n_layers - n_gpu_layers);
 #if defined(GGML_USE_METAL)
     int64_t gpu_total_bytes = n_bytes.nb_layer * n_gpu_layers;
@@ -1601,7 +1694,7 @@ static float device_disk_access_delay(struct device_info & dev_info, struct llam
     int64_t cpu_compute_buf;
     int64_t gpu_compute_buf;
 
-#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA)
+#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN)
     llama_kv_size(&cpu_kv_size, &gpu_kv_size, model, cparams, true);
 
     enum backend_type backend;
@@ -1609,6 +1702,8 @@ static float device_disk_access_delay(struct device_info & dev_info, struct llam
     backend = BACKEND_METAL;
 #elif GGML_USE_CUDA
     backend = BACKEND_CUDA;
+#elif defined(GGML_USE_VULKAN)
+    backend = BACKEND_VULKAN;
 #endif
     llama_model_compute_buf_size(&cpu_compute_buf, &gpu_compute_buf, model, cparams, backend, 0, n_bytes, n_layers > n_gpu_layers, n_gpu_layers > 0);
 
@@ -2120,6 +2215,89 @@ void device_print_props(struct device_info * dev_info_set, int n, struct llama_m
     }
     LOG_INF("\n");
 
+    LOG_INF("| Vulkan VRAM Read BW (GB/s)      ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.2f   ", dev_info_set[i].gpu_props.vulkan_read_vram_bw);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan KVCache Copy Time (ms/l) ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.2f   ", dev_info_set[i].gpu_props.vulkan_mem_cpy_delay);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (F32xF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_f32_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (F16xF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_f16_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (Q2KxF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_q2k_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (Q4KxF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_q4k_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (Q5KxF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_q5k_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (Q6KxF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_q6k_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (IQ2XXSxF32, GFLOPS)");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_iq2xxs_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (Q50xF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_q50_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (Q80xF32, GFLOPS)  ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_q80_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (IQ1SxF32, GFLOPS) ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_iq1s_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (IQ4NLxF32, GFLOPS)");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_iq4nl_f32);
+    }
+    LOG_INF("\n");
+
+    LOG_INF("| Vulkan flops (IQ1MxF32, GFLOPS) ");
+    for (int i = 0; i < n; ++i) {
+        LOG_INF("| %-10.1f   ", dev_info_set[i].gpu_props.vulkan_flops_iq1m_f32);
+    }
+    LOG_INF("\n");
     LOG_INF("| Model flops (output F32xF32)    ");
     LOG_INF("| %-10" PRId64 "   ", dev_info_set[0].model_flops.output_f32_f32);
     LOG_INF("\n");
@@ -2419,10 +2597,11 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
                                             // - cpu_props.flops_iq1m_f32
                       + sizeof(struct memory_info)
                       + sizeof(struct gpu_support)
-                      + sizeof(float) * 30;     // GPU attributes
+                      + sizeof(float) * 44;     // GPU attributes
                                                 // memory:
                                                 // - memory_free,           memory_total
                                                 // - metal_read_vram_bw,    cuda_read_vram_bw
+                                                // - vulkan_read_vram_bw
                                                 // Metal floating-point performance:
                                                 // - metal_flops_f32_f32,   metal_flops_f16_f32
                                                 // - metal_flops_q2k_f32,   metal_flops_q4k_f32, metal_flops_q5k_f32, metal_flops_q6k_f32
@@ -2437,8 +2616,15 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
                                                 // - cuda_flops_q50_f32,    cuda_flops_q80_f32
                                                 // - cuda_flops_iq1s_f32,   cuda_flops_iq4nl_f32
                                                 // - cuda_flops_iq1m_f32
+                                                // Vulkan floating-point performance:
+                                                // - vulkan_flops_f32_f32,  vulkan_flops_f16_f32
+                                                // - vulkan_flops_q2k_f32,  vulkan_flops_q4k_f32, vulkan_flops_q5k_f32, vulkan_flops_q6k_f32
+                                                // - vulkan_flops_iq2xxs_f32
+                                                // - vulkan_flops_q50_f32,  vulkan_flops_q80_f32
+                                                // - vulkan_flops_iq1s_f32, vulkan_flops_iq4nl_f32
+                                                // - vulkan_flops_iq1m_f32
                                                 // delay:
-                                                // - metal_mem_cpy_delay,   cuda_mem_cpy_delay
+                                                // - metal_mem_cpy_delay,   cuda_mem_cpy_delay, vulkan_mem_cpy_delay
 
     *buffer = (char *)malloc(total_size);
     char * ptr = *buffer;
@@ -2626,6 +2812,20 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
     ptr += sizeof(float);
 
     memcpy(ptr, &dev_info->gpu_props.cuda_mem_cpy_delay, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_read_vram_bw, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_f32_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_f16_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q2k_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q4k_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q5k_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q6k_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq2xxs_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q50_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q80_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq1s_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq4nl_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq1m_f32, sizeof(float));
+    memcpy(ptr, &dev_info->gpu_props.vulkan_mem_cpy_delay, sizeof(float));
 
     // no need to synchronize model flops and model params
     return total_size;
@@ -2831,6 +3031,20 @@ size_t deserialize(const char * buffer, struct device_info * dev_info) {
     ptr += sizeof(float);
 
     memcpy(&dev_info->gpu_props.cuda_mem_cpy_delay, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_read_vram_bw, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_f32_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_f16_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_q2k_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_q4k_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_q5k_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_q6k_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq2xxs_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_q50_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_q80_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq1s_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq4nl_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq1m_f32, ptr, sizeof(float));
+    memcpy(&dev_info->gpu_props.vulkan_mem_cpy_delay, ptr, sizeof(float));
     ptr += sizeof(float);
 
     // no need to synchronize model flops and model params

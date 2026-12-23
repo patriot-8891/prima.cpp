@@ -3626,7 +3626,8 @@ void llama_profile_device(
                         int   n_predict,
                         int   n_ctx, 
                         int   n_threads,
-                       bool   flash_attn) {
+                       bool   flash_attn,
+                        int   gpu_device) {
     dev_info->device_name               = device_name();
     dev_info->device_os                 = device_os();
     dev_info->cpu_props.cores           = device_cpu_cores();
@@ -3665,7 +3666,7 @@ void llama_profile_device(
     ggml_backend_dev_props cpu_props;
     ggml_backend_dev_props gpu_props;
     device_get_props(model, -1, &cpu_props); // -1 for cpu
-    device_get_props(model, 0,  &gpu_props); // 0 for gpu0
+    device_get_props(model, gpu_device, &gpu_props); // gpu_device (main_gpu)
 
     dev_info->cpu_props.name                = cpu_props.name;
     dev_info->cpu_props.description         = cpu_props.description;
@@ -3680,6 +3681,14 @@ void llama_profile_device(
     dev_info->gpu_props.cuda_read_vram_bw   = device_cuda_read_vram_bw();
     dev_info->gpu_props.metal_mem_cpy_delay = device_metal_mem_copy(model);
     dev_info->gpu_props.cuda_mem_cpy_delay  = device_cuda_mem_copy(model);
+#elif defined(GGML_USE_VULKAN)
+    dev_info->gpu_props.name                = gpu_props.name;
+    dev_info->gpu_props.description         = gpu_props.description;
+    dev_info->gpu_props.memory_free         = round(gpu_props.memory_free / (double)(1 << 30) * 100) / 100;
+    dev_info->gpu_props.memory_free         = std::min((float)gpu_mem, dev_info->gpu_props.memory_free);
+    dev_info->gpu_props.memory_total        = round(gpu_props.memory_total / (double)(1 << 30) * 100) / 100;
+    dev_info->gpu_props.vulkan_read_vram_bw = device_vulkan_read_vram_bw(gpu_device);
+    dev_info->gpu_props.vulkan_mem_cpy_delay = device_vulkan_mem_copy(model, gpu_device);
 #else
     (void)gpu_mem;
 #endif
@@ -3688,48 +3697,56 @@ void llama_profile_device(
         dev_info->cpu_props.flops_f32_f32         = device_cpu_flops  (model, GGML_TYPE_F32,  GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_f32_f32   = device_metal_flops(model, GGML_TYPE_F32,  GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_f32_f32    = device_cuda_flops (model, GGML_TYPE_F32,  GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_f32_f32    = device_vulkan_flops (model, GGML_TYPE_F32,  GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_F16)) {
         dev_info->cpu_props.flops_f16_f32         = device_cpu_flops  (model, GGML_TYPE_F16,  GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_f16_f32   = device_metal_flops(model, GGML_TYPE_F16,  GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_f16_f32    = device_cuda_flops (model, GGML_TYPE_F16,  GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_f16_f32    = device_vulkan_flops (model, GGML_TYPE_F16,  GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_Q2_K)) {
         dev_info->cpu_props.flops_q2k_f32         = device_cpu_flops  (model, GGML_TYPE_Q2_K, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_q2k_f32   = device_metal_flops(model, GGML_TYPE_Q2_K, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_q2k_f32    = device_cuda_flops (model, GGML_TYPE_Q2_K, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_q2k_f32    = device_vulkan_flops (model, GGML_TYPE_Q2_K, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_Q4_K)) {
         dev_info->cpu_props.flops_q4k_f32         = device_cpu_flops  (model, GGML_TYPE_Q4_K, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_q4k_f32   = device_metal_flops(model, GGML_TYPE_Q4_K, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_q4k_f32    = device_cuda_flops (model, GGML_TYPE_Q4_K, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_q4k_f32    = device_vulkan_flops (model, GGML_TYPE_Q4_K, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_Q5_K)) {
         dev_info->cpu_props.flops_q5k_f32         = device_cpu_flops  (model, GGML_TYPE_Q5_K, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_q5k_f32   = device_metal_flops(model, GGML_TYPE_Q5_K, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_q5k_f32    = device_cuda_flops (model, GGML_TYPE_Q5_K, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_q5k_f32    = device_vulkan_flops (model, GGML_TYPE_Q5_K, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_Q6_K)) {
         dev_info->cpu_props.flops_q6k_f32         = device_cpu_flops  (model, GGML_TYPE_Q6_K, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_q6k_f32   = device_metal_flops(model, GGML_TYPE_Q6_K, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_q6k_f32    = device_cuda_flops (model, GGML_TYPE_Q6_K, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_q6k_f32    = device_vulkan_flops (model, GGML_TYPE_Q6_K, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_IQ2_XXS)) {
         dev_info->cpu_props.flops_iq2xxs_f32      = device_cpu_flops  (model, GGML_TYPE_IQ2_XXS, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_iq2xxs_f32= device_metal_flops(model, GGML_TYPE_IQ2_XXS, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_iq2xxs_f32 = device_cuda_flops (model, GGML_TYPE_IQ2_XXS, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_iq2xxs_f32 = device_vulkan_flops (model, GGML_TYPE_IQ2_XXS, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_Q5_0)) {
         dev_info->cpu_props.flops_q50_f32         = device_cpu_flops  (model, GGML_TYPE_Q5_0, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_q50_f32   = device_metal_flops(model, GGML_TYPE_Q5_0, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_q50_f32    = device_cuda_flops (model, GGML_TYPE_Q5_0, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_q50_f32    = device_vulkan_flops (model, GGML_TYPE_Q5_0, GGML_TYPE_F32, gpu_device);
     }
 
 
@@ -3737,24 +3754,28 @@ void llama_profile_device(
         dev_info->cpu_props.flops_q80_f32         = device_cpu_flops  (model, GGML_TYPE_Q8_0, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_q80_f32   = device_metal_flops(model, GGML_TYPE_Q8_0, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_q80_f32    = device_cuda_flops (model, GGML_TYPE_Q8_0, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_q80_f32    = device_vulkan_flops (model, GGML_TYPE_Q8_0, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_IQ1_S)) {
         dev_info->cpu_props.flops_iq1s_f32        = device_cpu_flops  (model, GGML_TYPE_IQ1_S, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_iq1s_f32  = device_metal_flops(model, GGML_TYPE_IQ1_S, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_iq1s_f32   = device_cuda_flops (model, GGML_TYPE_IQ1_S, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_iq1s_f32   = device_vulkan_flops (model, GGML_TYPE_IQ1_S, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_IQ4_NL)) {
         dev_info->cpu_props.flops_iq4nl_f32       = device_cpu_flops   (model, GGML_TYPE_IQ4_NL, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_iq4nl_f32 = device_metal_flops(model, GGML_TYPE_IQ4_NL, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_iq4nl_f32  = device_cuda_flops (model, GGML_TYPE_IQ4_NL, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_iq4nl_f32  = device_vulkan_flops (model, GGML_TYPE_IQ4_NL, GGML_TYPE_F32, gpu_device);
     }
 
     if (is_dtype_exist(n_params, GGML_TYPE_IQ1_M)) {
         dev_info->cpu_props.flops_iq1m_f32        = device_cpu_flops  (model, GGML_TYPE_IQ1_M, GGML_TYPE_F32, n_threads);
         dev_info->gpu_props.metal_flops_iq1m_f32  = device_metal_flops(model, GGML_TYPE_IQ1_M, GGML_TYPE_F32);
         dev_info->gpu_props.cuda_flops_iq1m_f32   = device_cuda_flops (model, GGML_TYPE_IQ1_M, GGML_TYPE_F32);
+        dev_info->gpu_props.vulkan_flops_iq1m_f32   = device_vulkan_flops (model, GGML_TYPE_IQ1_M, GGML_TYPE_F32, gpu_device);
     }
 }
 
