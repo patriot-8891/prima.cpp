@@ -70,11 +70,15 @@ Do not test with larger models.
   and `-ngl 12` on rank 1.
 - **`-lw` requires `--world N`**: a single-process run with `-lw '1,1'`
   sets `n_world=1` while the window has 2 entries —
-  `map_layer_to_local_id` then returns an index outside the per-rank
-  KV cache (`k_l`) → segfault in the builder. Also pass `-lw` on **both**
-  ranks in world-2 manual runs: a worker without `-lw` has an all-zero
-  window at context creation (`this_layer_is_mine` loops forever) and
-  takes the auto-schedule path while rank 0 takes the manual one.
+  `map_layer_to_local_id` then returned an index outside the per-rank
+  KV cache (`k_l`) → segfault in the builder. **Guarded now** (commit
+  "ignore -lw without --world"): `llama_init_from_gpt_params` zeroes
+  the window when `n_world == 1` and logs a warning, and
+  `llama_context_setup_backend` re-validates the window right before
+  the KV cache init. A worker started **without** `-lw` still works in
+  world-2 manual mode: it receives the master's window via
+  `llama_recv_layer_setup` before context setup — but keep passing
+  `-lw` on both ranks so both take the manual path deterministically.
 - `--gpu-mem N` caps the VRAM budget; `-mg N` (`--main-gpu`) selects
   the Vulkan device (profiler and context honor it).
 - Server smoke test: `./llama-server ... --world 2 --rank 0 ... --host 127.0.0.1 --port 8080`,
@@ -145,6 +149,26 @@ so keep a reference clone to consult instead of guessing:
   phantom name collisions (each rank sees half the graph, so
   occurrences halve vs world-1) — only named tensors and value DIFF
   lines are meaningful.
+- **The fork's debug callback `sum =` covers only the DISPLAYED
+  (truncated) values** (first 3 + last 3 per row), while upstream's
+  `common_debug_cb_eval` sums the whole tensor. Never compare fork
+  sums against upstream sums — compare printed values and greedy
+  generation (`--temp 0`) instead. Upstream `llama-cli` applies a
+  chat template; use upstream `llama-completion` for raw-completion
+  comparison.
+- **`llama-simple` is broken in the fork** for every architecture
+  (pre-existing: `init_tokenizer` never called → GGML_ABORT). Use
+  `llama-eval-callback`/`llama-cli` for validation.
+- **World-2 auto crashes for rwkv6qwen2**: the profiler's
+  `llama_model_n_flops` (src/llama.cpp) has no rwkv6qwen2 case and
+  throws (`unsupported architecture`); `device_mem_copy` now skips
+  the memcpy benchmark for recurrent models. Implementing FLOPs
+  accounting for rwkv6qwen2 is a required follow-up for auto-schedule.
+- **World-2 `llama-server` hangs on generation**: prompt processing
+  completes on both ranks, then the master's decode stalls while the
+  worker sits in its own HTTP loop (both bind the HTTP port).
+  World-1 server works; world-2 manual via `llama-eval-callback` /
+  `llama-cli` works — server + world-2 needs a follow-up investigation.
 - **`Vcur` must stay 2D** `{n_embd_v_gqa, n_tokens}` when passed into
   `llm_build_kv_store`: the fork's (old-upstream-era) non-FA path does
   `ggml_transpose` + `ggml_cpy` into a 2D view, and a 3D `Vcur`

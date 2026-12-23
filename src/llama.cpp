@@ -3935,6 +3935,14 @@ static bool this_layer_is_mine(
                          uint32_t n_world, 
                          uint32_t my_rank, 
                  const uint32_t * n_layer_window) {
+    uint32_t total_layers = 0;
+    for (uint32_t i = 0; i < n_world; ++i) {
+        total_layers += n_layer_window[i];
+    }
+    if (total_layers == 0) {
+        // empty window (e.g. a worker started without -lw): nothing is mine
+        return false;
+    }
     uint32_t cumulative_layers = 0;
     uint32_t rank = 1;
     while (true) {
@@ -22155,6 +22163,30 @@ void * llama_context_setup_backend(
     auto       & cparams = ctx->cparams;
 
     std::copy(std::begin(params.n_layer_window), std::end(params.n_layer_window), cparams.n_layer_window);
+
+    // validate the layer window against the world size (must run after the
+    // copy above, right before the KV cache / layer assignment):
+    // - a single-process run must own every layer (a stray -lw without
+    //   --world would otherwise index the per-rank KV cache out of bounds)
+    // - a distributed run needs a non-empty window, otherwise a worker
+    //   started without -lw would loop forever in layer assignment
+    if (cparams.n_world == 1) {
+        cparams.n_layer_window[0] = hparams.n_layer;
+        for (uint32_t i = 1; i < 32; ++i) {
+            cparams.n_layer_window[i] = 0;
+        }
+    } else {
+        uint32_t window_total = 0;
+        for (uint32_t i = 0; i < cparams.n_world; ++i) {
+            window_total += cparams.n_layer_window[i];
+        }
+        if (window_total == 0) {
+            LLAMA_LOG_ERROR("%s: -lw/--n-layer-window is empty for a %u-rank world; "
+                            "pass -lw on every rank (manual mode)\n", __func__, cparams.n_world);
+            return nullptr;
+        }
+    }
+
     cparams.prefetch         = params.prefetch;
     cparams.n_seq_max        = std::max(1u, params.n_seq_max);
     cparams.n_threads        = params.n_threads;

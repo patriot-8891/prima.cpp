@@ -1685,6 +1685,21 @@ struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
 #endif
 
     llama_init_result iparams;
+
+    // a stray -lw without --world N would poison layer assignment for both
+    // model loading and the KV cache (out-of-bounds local layer indices);
+    // n_world == 1 must own every layer, so ignore the window entirely
+    if (params.n_world == 1) {
+        bool have_window = false;
+        for (uint32_t i = 0; i < 32; ++i) {
+            have_window = have_window || params.n_layer_window[i] != 0;
+        }
+        if (have_window) {
+            LOG_WRN("%s: ignoring -lw/--n-layer-window without --world N > 1\n", __func__);
+            memset(params.n_layer_window, 0, sizeof(params.n_layer_window));
+        }
+    }
+
     auto mparams = llama_model_params_from_gpt_params(params);
 
     struct llama_model * model = nullptr;

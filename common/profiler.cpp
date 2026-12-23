@@ -1276,6 +1276,14 @@ static float device_mem_copy(struct llama_model * model, enum profiler_backend_t
     const int64_t n_embd_k_gqa  = llama_model_n_embd_k_gqa(model);
     const int64_t n_embd_v_gqa  = llama_model_n_embd_v_gqa(model);
 
+    // recurrent models (rwkv6qwen2, mamba) have no KV cache dimensions:
+    // zero-sized benchmark tensors make ggml_backend_alloc_ctx_tensors
+    // return no buffer and ggml_backend_tensor_set aborts on it
+    if (n_embd_k_gqa <= 0 || n_embd_v_gqa <= 0) {
+        LOG_INF("%s: model has no KV cache dimensions (recurrent arch), skipping memcpy benchmark\n", __func__);
+        return 0.0f;
+    }
+
     std::vector<float> src_mat_k(n_embd_k_gqa, 1.0f); 
     std::vector<float> src_mat_v(n_embd_v_gqa, 1.0f); 
     std::vector<float> dst_mat_k(n_embd_k_gqa, 0.0f);
