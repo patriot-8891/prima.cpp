@@ -1968,7 +1968,7 @@ static vk_device ggml_vk_get_device(size_t idx) {
 
         device->buffer_type = {
             /* .iface    = */ ggml_backend_vk_buffer_type_interface,
-            /* .device   = */ nullptr,
+            /* .device   = */ ggml_backend_reg_dev_get(ggml_backend_vk_reg(), idx),
             /* .context  = */ new ggml_backend_vk_buffer_type_context{ device->name, device },
         };
 
@@ -6378,7 +6378,7 @@ ggml_backend_buffer_type_t ggml_backend_vk_host_buffer_type() {
             /* .get_alloc_size   = */ ggml_backend_cpu_buffer_type()->iface.get_alloc_size,
             /* .is_host          = */ ggml_backend_cpu_buffer_type()->iface.is_host,
         },
-        /* .device   = */ nullptr,
+        /* .device   = */ ggml_backend_reg_dev_get(ggml_backend_vk_reg(), 0),
         /* .context  = */ nullptr,
     };
 
@@ -6745,6 +6745,175 @@ static ggml_backend_i ggml_backend_vk_interface = {
     /* .event_wait              = */ NULL,
 };
 
+// backend device interface
+
+struct ggml_backend_vk_device_context {
+    int device;
+    std::string name;
+    std::string description;
+};
+
+static const char * ggml_backend_vk_device_get_name(ggml_backend_dev_t dev) {
+    ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+    return ctx->name.c_str();
+}
+
+static const char * ggml_backend_vk_device_get_description(ggml_backend_dev_t dev) {
+    ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+    return ctx->description.c_str();
+}
+
+static void ggml_backend_vk_device_get_memory(ggml_backend_dev_t dev, size_t * free, size_t * total) {
+    ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+    ggml_backend_vk_get_device_memory(ctx->device, free, total);
+}
+
+static enum ggml_backend_dev_type ggml_backend_vk_device_get_type(ggml_backend_dev_t dev) {
+    GGML_UNUSED(dev);
+    return GGML_BACKEND_DEVICE_TYPE_GPU;
+}
+
+static void ggml_backend_vk_device_get_props(ggml_backend_dev_t dev, ggml_backend_dev_props * props) {
+    props->name        = ggml_backend_vk_device_get_name(dev);
+    props->description = ggml_backend_vk_device_get_description(dev);
+    props->type        = ggml_backend_vk_device_get_type(dev);
+    ggml_backend_vk_device_get_memory(dev, &props->memory_free, &props->memory_total);
+
+    props->caps = {
+        /* .async                 = */ false, // the legacy Vulkan backend does not support async compute or events
+        /* .host_buffer           = */ true,
+        /* .buffer_from_host_ptr  = */ false,
+        /* .events                = */ false,
+    };
+}
+
+static ggml_backend_t ggml_backend_vk_device_init(ggml_backend_dev_t dev, const char * params) {
+    GGML_UNUSED(params);
+    ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+    return ggml_backend_vk_init(ctx->device);
+}
+
+static ggml_backend_buffer_type_t ggml_backend_vk_device_get_buffer_type(ggml_backend_dev_t dev) {
+    ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+    return ggml_backend_vk_buffer_type(ctx->device);
+}
+
+static ggml_backend_buffer_type_t ggml_backend_vk_device_get_host_buffer_type(ggml_backend_dev_t dev) {
+    GGML_UNUSED(dev);
+    return ggml_backend_vk_host_buffer_type();
+}
+
+static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+    GGML_UNUSED(dev);
+    return ggml_backend_vk_supports_op(nullptr, op);
+}
+
+static bool ggml_backend_vk_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
+    if (buft->iface.get_name != ggml_backend_vk_buffer_type_name) {
+        return false;
+    }
+
+    ggml_backend_vk_device_context * dev_ctx = (ggml_backend_vk_device_context *)dev->context;
+    ggml_backend_vk_buffer_type_context * buft_ctx = (ggml_backend_vk_buffer_type_context *)buft->context;
+
+    return buft_ctx->device->idx == (size_t)dev_ctx->device;
+}
+
+static bool ggml_backend_vk_device_offload_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+    GGML_UNUSED(dev);
+    return ggml_backend_vk_offload_op(nullptr, op);
+}
+
+static const ggml_backend_device_i ggml_backend_vk_device_interface = {
+    /* .get_name                = */ ggml_backend_vk_device_get_name,
+    /* .get_description         = */ ggml_backend_vk_device_get_description,
+    /* .get_memory              = */ ggml_backend_vk_device_get_memory,
+    /* .get_type                = */ ggml_backend_vk_device_get_type,
+    /* .get_props               = */ ggml_backend_vk_device_get_props,
+    /* .init_backend            = */ ggml_backend_vk_device_init,
+    /* .get_buffer_type         = */ ggml_backend_vk_device_get_buffer_type,
+    /* .get_host_buffer_type    = */ ggml_backend_vk_device_get_host_buffer_type,
+    /* .buffer_from_host_ptr    = */ nullptr,
+    /* .supports_op             = */ ggml_backend_vk_device_supports_op,
+    /* .supports_buft           = */ ggml_backend_vk_device_supports_buft,
+    /* .offload_op              = */ ggml_backend_vk_device_offload_op,
+    /* .event_new               = */ nullptr,
+    /* .event_free              = */ nullptr,
+    /* .event_synchronize       = */ nullptr,
+};
+
+// backend reg
+
+struct ggml_backend_vk_reg_context {
+    std::vector<ggml_backend_dev_t> devices;
+};
+
+static const char * ggml_backend_vk_reg_get_name(ggml_backend_reg_t reg) {
+    GGML_UNUSED(reg);
+    return GGML_VK_NAME;
+}
+
+static size_t ggml_backend_vk_reg_get_device_count(ggml_backend_reg_t reg) {
+    ggml_backend_vk_reg_context * ctx = (ggml_backend_vk_reg_context *)reg->context;
+    return ctx->devices.size();
+}
+
+static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg, size_t index) {
+    ggml_backend_vk_reg_context * ctx = (ggml_backend_vk_reg_context *)reg->context;
+    GGML_ASSERT(index < ctx->devices.size());
+    return ctx->devices[index];
+}
+
+static const ggml_backend_reg_i ggml_backend_vk_reg_interface = {
+    /* .get_name          = */ ggml_backend_vk_reg_get_name,
+    /* .get_device_count  = */ ggml_backend_vk_reg_get_device_count,
+    /* .get_device        = */ ggml_backend_vk_reg_get_device,
+    /* .get_proc_address  = */ nullptr,
+};
+
+ggml_backend_reg_t ggml_backend_vk_reg() {
+    // NOTE: this function must not create Vulkan devices (ggml_vk_get_device),
+    // because ggml_vk_create_device calls back into ggml_backend_vk_reg() to
+    // attach the registry device to its buffer type -> mutex deadlock.
+    static ggml_backend_reg reg;
+    static bool initialized = false;
+
+    {
+        static std::mutex mutex;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!initialized) {
+            ggml_backend_vk_reg_context * ctx = new ggml_backend_vk_reg_context;
+
+            int device_count = ggml_backend_vk_get_device_count();
+            for (int i = 0; i < device_count; i++) {
+                ggml_backend_vk_device_context * dev_ctx = new ggml_backend_vk_device_context;
+                dev_ctx->device = i;
+                dev_ctx->name = GGML_VK_NAME + std::to_string(i);
+
+                char desc[256] = "";
+                ggml_backend_vk_get_device_description(i, desc, sizeof(desc));
+                dev_ctx->description = desc;
+
+                ggml_backend_dev_t dev = new ggml_backend_device {
+                    /* .interface = */ ggml_backend_vk_device_interface,
+                    /* .reg       = */ &reg,
+                    /* .context   = */ dev_ctx,
+                };
+                ctx->devices.push_back(dev);
+            }
+
+            reg = ggml_backend_reg {
+                /* .interface = */ ggml_backend_vk_reg_interface,
+                /* .context   = */ ctx,
+            };
+
+            initialized = true;
+        }
+    }
+
+    return &reg;
+}
+
 static ggml_guid_t ggml_backend_vk_guid() {
     static ggml_guid guid = { 0xb8, 0xf7, 0x4f, 0x86, 0x40, 0x3c, 0xe1, 0x02, 0x91, 0xc8, 0xdd, 0xe9, 0x02, 0x3f, 0xc0, 0x2b };
     return &guid;
@@ -6759,7 +6928,7 @@ ggml_backend_t ggml_backend_vk_init(size_t dev_num) {
     ggml_backend_t vk_backend = new ggml_backend {
         /* .guid      = */ ggml_backend_vk_guid(),
         /* .interface = */ ggml_backend_vk_interface,
-        /* .device    = */ nullptr,
+        /* .device    = */ ggml_backend_reg_dev_get(ggml_backend_vk_reg(), dev_num),
         /* .context   = */ ctx,
     };
 
