@@ -22001,7 +22001,9 @@ void llama_model_compute_buf_size(
     // GPU compute buffer
     // estimate the GPU compute buffer, here we can only estimate the upper bound of various models,
     // but cannot estimate the exact value.
-    if (backend == BACKEND_CUDA) {
+    // BACKEND_VULKAN reuses the CUDA estimation: both backends allocate the same buffers through
+    // the scheduler, and the output layer is kept on CPU by default (same semantics).
+    if (backend == BACKEND_CUDA || backend == BACKEND_VULKAN) {
         *gpu_buf = (n_bak_embd + n_norm) * type_size_f32;
 
         if (is_master) {

@@ -923,12 +923,29 @@ static bool assign_layers_to_device(
         alpha[m] = t_calc_cpu + t_kv_cpy_cpu + t_read_ram_cpu; // in ms
 
         // beta[m]
-        if (dev.gpu_support.metal || dev.gpu_support.cuda) {
+        if (dev.gpu_support.metal || dev.gpu_support.cuda || dev.gpu_support.vulkan) {
             float t_calc_gpu     = 0.0;
             float t_kv_cpy_gpu   = 0.0;
             float t_read_ram_gpu = 0.0;
 
-            if (dev.gpu_support.metal) {
+            if (dev.gpu_support.vulkan) {
+                t_calc_gpu = (
+                    master.model_flops.layer_f32_f32    / (dev.gpu_props.vulkan_flops_f32_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_f16_f32    / (dev.gpu_props.vulkan_flops_f16_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_q2k_f32    / (dev.gpu_props.vulkan_flops_q2k_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_q4k_f32    / (dev.gpu_props.vulkan_flops_q4k_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_q5k_f32    / (dev.gpu_props.vulkan_flops_q5k_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_q6k_f32    / (dev.gpu_props.vulkan_flops_q6k_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_iq2xxs_f32 / (dev.gpu_props.vulkan_flops_iq2xxs_f32 * 1e9 + EPS) +
+                    master.model_flops.layer_q50_f32    / (dev.gpu_props.vulkan_flops_q50_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_q80_f32    / (dev.gpu_props.vulkan_flops_q80_f32    * 1e9 + EPS) +
+                    master.model_flops.layer_iq1s_f32   / (dev.gpu_props.vulkan_flops_iq1s_f32   * 1e9 + EPS) +
+                    master.model_flops.layer_iq4nl_f32  / (dev.gpu_props.vulkan_flops_iq4nl_f32  * 1e9 + EPS) +
+                    master.model_flops.layer_iq1m_f32   / (dev.gpu_props.vulkan_flops_iq1m_f32   * 1e9 + EPS) ) * 1000; // in ms
+
+                t_kv_cpy_gpu = dev.gpu_props.vulkan_mem_cpy_delay; // in ms
+                // t_read_ram_gpu = b_prime / (dev.gpu_props.vulkan_read_vram_bw * 1e9) * 1000; // in ms
+            } else if (dev.gpu_support.metal) {
                 t_calc_gpu = (
                     master.model_flops.layer_f32_f32    / (dev.gpu_props.metal_flops_f32_f32    * 1e9 + EPS) +
                     master.model_flops.layer_f16_f32    / (dev.gpu_props.metal_flops_f16_f32    * 1e9 + EPS) +
@@ -1018,7 +1035,7 @@ static bool assign_layers_to_device(
     w[std::distance(mem_budget.begin(), device)] += diff;
     // initialize n_m to w_m (if there is GPU), assume all layers can run on GPU
     for (uint32_t m = 0; m < n_world; ++m) {
-        if (dev_info_set[m].gpu_support.metal || dev_info_set[m].gpu_support.cuda) {
+        if (dev_info_set[m].gpu_support.metal || dev_info_set[m].gpu_support.cuda || dev_info_set[m].gpu_support.vulkan) {
             n[m] = w[m];
         } else {
             n[m] = 0;
@@ -1178,7 +1195,7 @@ static bool assign_layers_to_device(
         std::vector<int> dev_gpu(n_world, 0);
         for (uint32_t m = 0; m < n_world; ++m) {
             const device_info & dev = dev_info_set[m];
-            if (dev.gpu_support.cuda || dev.gpu_support.metal) {
+            if (dev.gpu_support.cuda || dev.gpu_support.metal || dev.gpu_support.vulkan) {
                 dev_gpu[m] = 1;
             }
         }
@@ -1534,7 +1551,7 @@ static bool assign_layers_to_device(
     // assign layers according to RAM/VRAM
     for (uint32_t m = 0; m < n_world; ++m) {
         const device_info & dev = dev_info_set[m];
-        if (dev.gpu_support.metal || dev.gpu_support.cuda) {
+        if (dev.gpu_support.metal || dev.gpu_support.cuda || dev.gpu_support.vulkan) {
             mem_budget[m] = dev.gpu_props.memory_free;
         } else {
             mem_budget[m] = dev.memory.available_physical;
@@ -1572,7 +1589,7 @@ static bool assign_layers_to_device(
         const device_info & dev = dev_info_set[m];
         llama_model_compute_buf_size(&c_cpu[m], &c_gpu[m], model, cparams, get_backend_type(dev.gpu_support), m, dev_info_set[0].model_bytes, false, true);
 
-        if (dev.gpu_support.cuda || dev.gpu_support.metal) {
+        if (dev.gpu_support.cuda || dev.gpu_support.metal || dev.gpu_support.vulkan) {
             int64_t required_mem = w[m] * b_prime;
             int64_t available_mem = dev.gpu_props.memory_free * GIGABYTE - c_gpu[m];
             if (dev.gpu_support.metal && m == 0 && cparams.keep_out_in_metal) {
@@ -1662,7 +1679,7 @@ static bool assign_layers_and_select_devices(
 
 struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
 
-#if !(defined(GGML_USE_METAL) || defined(GGML_USE_CUDA))
+#if !(defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN))
     // reset n_gpu_layers to 0 if GPU is not used
     params.n_gpu_layers  = 0;
 #endif
@@ -1730,7 +1747,7 @@ struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
         llama_context_n_layer_window(lctx)[0] = n_layers;
         llama_update_context_with_rankworld(lctx, 0, 1, 0, 1);
 
-#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA)
+#if defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN)
         params.n_gpu_layers = std::min((int32_t)n_layers, params.n_gpu_layers);
         cparams.n_gpu_layers = params.n_gpu_layers;
         mparams.n_gpu_layers = params.n_gpu_layers;
