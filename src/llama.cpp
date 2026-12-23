@@ -255,6 +255,7 @@ enum llm_arch {
     LLM_ARCH_NEMOTRON,
     LLM_ARCH_EXAONE,
     LLM_ARCH_RWKV6,
+    LLM_ARCH_RWKV6QWEN2,
     LLM_ARCH_GRANITE,
     LLM_ARCH_GRANITE_MOE,
     LLM_ARCH_CHAMELEON,
@@ -310,6 +311,7 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
     { LLM_ARCH_NEMOTRON,        "nemotron"     },
     { LLM_ARCH_EXAONE,          "exaone"       },
     { LLM_ARCH_RWKV6,           "rwkv6"        },
+    { LLM_ARCH_RWKV6QWEN2,      "rwkv6qwen2"   },
     { LLM_ARCH_GRANITE,         "granite"      },
     { LLM_ARCH_GRANITE_MOE,     "granitemoe"   },
     { LLM_ARCH_CHAMELEON,       "chameleon"    },
@@ -392,6 +394,7 @@ enum llm_kv {
     LLM_KV_SSM_DT_B_C_RMS,
 
     LLM_KV_WKV_HEAD_SIZE,
+    LLM_KV_TOKEN_SHIFT_COUNT,
 
     LLM_KV_TOKENIZER_MODEL,
     LLM_KV_TOKENIZER_PRE,
@@ -500,6 +503,7 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
     { LLM_KV_SSM_DT_B_C_RMS,                "%s.ssm.dt_b_c_rms" },
 
     { LLM_KV_WKV_HEAD_SIZE,                 "%s.wkv.head_size" },
+    { LLM_KV_TOKEN_SHIFT_COUNT,             "%s.token_shift_count" },
 
     { LLM_KV_TOKENIZER_MODEL,                "tokenizer.ggml.model"                    },
     { LLM_KV_TOKENIZER_PRE,                  "tokenizer.ggml.pre"                      },
@@ -598,6 +602,7 @@ enum llm_tensor {
     LLM_TENSOR_TIME_MIX_LERP_V,
     LLM_TENSOR_TIME_MIX_LERP_R,
     LLM_TENSOR_TIME_MIX_LERP_G,
+    LLM_TENSOR_TIME_MIX_LERP_FUSED,
     LLM_TENSOR_TIME_MIX_FIRST,
     LLM_TENSOR_TIME_MIX_DECAY,
     LLM_TENSOR_TIME_MIX_DECAY_W1,
@@ -1538,6 +1543,7 @@ static const std::map<llm_arch, std::map<llm_tensor, const char *>> LLM_TENSOR_N
             { LLM_TENSOR_TIME_MIX_LERP_V,           "blk.%d.time_mix_lerp_v" },
             { LLM_TENSOR_TIME_MIX_LERP_R,           "blk.%d.time_mix_lerp_r" },
             { LLM_TENSOR_TIME_MIX_LERP_G,           "blk.%d.time_mix_lerp_g" },
+            { LLM_TENSOR_TIME_MIX_LERP_FUSED,       "blk.%d.time_mix_lerp_fused" },
             { LLM_TENSOR_TIME_MIX_FIRST,            "blk.%d.time_mix_first" },
             { LLM_TENSOR_TIME_MIX_DECAY,            "blk.%d.time_mix_decay" },
             { LLM_TENSOR_TIME_MIX_DECAY_W1,         "blk.%d.time_mix_decay_w1" },
@@ -1553,6 +1559,33 @@ static const std::map<llm_arch, std::map<llm_tensor, const char *>> LLM_TENSOR_N
             { LLM_TENSOR_CHANNEL_MIX_KEY,           "blk.%d.channel_mix_key" },
             { LLM_TENSOR_CHANNEL_MIX_VALUE,         "blk.%d.channel_mix_value" },
             { LLM_TENSOR_CHANNEL_MIX_RECEPTANCE,    "blk.%d.channel_mix_receptance" },
+        },
+    },
+    {
+        LLM_ARCH_RWKV6QWEN2,
+        {
+            { LLM_TENSOR_TOKEN_EMBD,                "token_embd" },
+            { LLM_TENSOR_OUTPUT_NORM,               "output_norm" },
+            { LLM_TENSOR_OUTPUT,                    "output" },
+            { LLM_TENSOR_ATTN_NORM,                 "blk.%d.attn_norm" },
+            { LLM_TENSOR_TIME_MIX_W1,               "blk.%d.time_mix_w1" },
+            { LLM_TENSOR_TIME_MIX_W2,               "blk.%d.time_mix_w2" },
+            { LLM_TENSOR_TIME_MIX_LERP_X,           "blk.%d.time_mix_lerp_x" },
+            { LLM_TENSOR_TIME_MIX_LERP_FUSED,       "blk.%d.time_mix_lerp_fused" },
+            { LLM_TENSOR_TIME_MIX_FIRST,            "blk.%d.time_mix_first" },
+            { LLM_TENSOR_TIME_MIX_DECAY,            "blk.%d.time_mix_decay" },
+            { LLM_TENSOR_TIME_MIX_DECAY_W1,         "blk.%d.time_mix_decay_w1" },
+            { LLM_TENSOR_TIME_MIX_DECAY_W2,         "blk.%d.time_mix_decay_w2" },
+            { LLM_TENSOR_TIME_MIX_KEY,              "blk.%d.time_mix_key" },
+            { LLM_TENSOR_TIME_MIX_VALUE,            "blk.%d.time_mix_value" },
+            { LLM_TENSOR_TIME_MIX_RECEPTANCE,       "blk.%d.time_mix_receptance" },
+            { LLM_TENSOR_TIME_MIX_GATE,             "blk.%d.time_mix_gate" },
+            { LLM_TENSOR_TIME_MIX_LN,               "blk.%d.time_mix_ln" },
+            { LLM_TENSOR_TIME_MIX_OUTPUT,           "blk.%d.time_mix_output" },
+            { LLM_TENSOR_FFN_NORM,                  "blk.%d.ffn_norm" },
+            { LLM_TENSOR_FFN_GATE,                  "blk.%d.ffn_gate" },
+            { LLM_TENSOR_FFN_DOWN,                  "blk.%d.ffn_down" },
+            { LLM_TENSOR_FFN_UP,                    "blk.%d.ffn_up" },
         },
     },
     {
@@ -2473,6 +2506,7 @@ struct llama_hparams {
     uint32_t time_mix_extra_dim = 0;
     uint32_t time_decay_extra_dim = 0;
     uint32_t wkv_head_size = 0;
+    uint32_t token_shift_count = 1;
 
     float    rope_attn_factor = 1.0f;
     float    rope_freq_base_train;
@@ -2546,6 +2580,7 @@ struct llama_hparams {
         if (this->time_mix_extra_dim     != other.time_mix_extra_dim)     return true;
         if (this->time_decay_extra_dim   != other.time_decay_extra_dim)   return true;
         if (this->wkv_head_size          != other.wkv_head_size)          return true;
+        if (this->token_shift_count      != other.token_shift_count)      return true;
 
         if (this->dec_start_token_id != other.dec_start_token_id) return true;
 
@@ -2615,8 +2650,9 @@ struct llama_hparams {
     uint32_t n_embd_k_s() const { // dimension of the rolling state embeddings
         // corresponds to Mamba's conv_states size or RWKV's token_shift states size
         if (wkv_head_size != 0) {
-            // for RWKV models
-            return 2 * n_embd;
+            // for RWKV models (token_shift_count = 2 for classic RWKV6,
+            // 1 for the Qwen2 variant with a single token shift)
+            return token_shift_count * n_embd;
         } else {
             // TODO: maybe support other convolution strides than 1
             // NOTE: since the first column of the conv_state is shifted out each time, it's not actually needed
@@ -2789,6 +2825,7 @@ struct llama_layer {
     struct ggml_tensor * time_mix_lerp_v;
     struct ggml_tensor * time_mix_lerp_r;
     struct ggml_tensor * time_mix_lerp_g;
+    struct ggml_tensor * time_mix_lerp_fused;
 
     struct ggml_tensor * time_mix_first;
     struct ggml_tensor * time_mix_decay;
@@ -2798,6 +2835,9 @@ struct llama_layer {
     struct ggml_tensor * time_mix_value;
     struct ggml_tensor * time_mix_receptance;
     struct ggml_tensor * time_mix_gate;
+    struct ggml_tensor * time_mix_key_b;
+    struct ggml_tensor * time_mix_value_b;
+    struct ggml_tensor * time_mix_receptance_b;
 
     struct ggml_tensor * time_mix_ln;
     struct ggml_tensor * time_mix_ln_b;
@@ -6601,6 +6641,23 @@ static void llm_load_hparams(
                     default: model.type = e_model::MODEL_UNKNOWN;
                 }
             } break;
+        case LLM_ARCH_RWKV6QWEN2:
+            {
+                ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS,     hparams.f_norm_eps, false);
+                ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps, false);
+                ml.get_key(LLM_KV_WKV_HEAD_SIZE,               hparams.wkv_head_size);
+                ml.get_key(LLM_KV_TIME_MIX_EXTRA_DIM,          hparams.time_mix_extra_dim);
+                ml.get_key(LLM_KV_TIME_DECAY_EXTRA_DIM,        hparams.time_decay_extra_dim);
+                ml.get_key(LLM_KV_RESCALE_EVERY_N_LAYERS,      hparams.rescale_every_n_layers, false);
+                ml.get_key(LLM_KV_TOKEN_SHIFT_COUNT,           hparams.token_shift_count, false);
+
+                // the recurrent (rwkv-style) KV cache is used for this arch:
+                // zero the attention head dims so that the cache is sized from
+                // n_embd_k_s()/n_embd_v_s() only (like LLM_ARCH_RWKV6), while
+                // keeping n_head_kv for the GQA repeat in the time-mix
+                hparams.n_embd_head_k = 0;
+                hparams.n_embd_head_v = 0;
+            } break;
         case LLM_ARCH_RWKV6:
             {
                 ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS, hparams.f_norm_eps);
@@ -7540,6 +7597,85 @@ static void llm_load_llama_tensors(
                 }
             }
         }
+    }
+}
+
+// RWKV6-Qwen2: window-aware tensor loader (qrwkv variant; token_shift_count=1).
+static void llm_load_rwkv6qwen2_tensors(
+    llama_model_loader & ml,
+    llama_model        & model,
+    std::map<ggml_backend_buffer_type_t, ggml_context *> & ctx_map,
+    uint32_t             n_world,
+    uint32_t             my_rank,
+    const uint32_t     * n_layer_window,
+    bool                 set_needed) {
+    const auto tn = LLM_TN(model.arch);
+
+    ggml_context * ctx_input        = nullptr;
+    ggml_context * ctx_output       = nullptr;
+    ggml_context * ctx_output_split = nullptr;
+
+    if (my_rank == 0) {
+        ctx_input        = ctx_map.at(model.buft_input.buft);
+        ctx_output       = ctx_map.at(model.buft_output.buft);
+        ctx_output_split = ctx_map.at(model.buft_output.buft_matrix);
+    }
+
+    auto ctx_for_layer       = [&](int i) { return ctx_map.at(model.buft_layer[i].buft); };
+    auto ctx_for_layer_split = [&](int i) { return ctx_map.at(model.buft_layer[i].buft_matrix); };
+
+    const llama_hparams hparams = model.hparams;
+    const int64_t n_embd        = hparams.n_embd;
+    const int64_t n_ff          = hparams.n_ff();
+    const int64_t n_vocab       = hparams.n_vocab;
+    const int64_t n_layer       = hparams.n_layer;
+
+    const int time_mix_extra_dim   = hparams.time_mix_extra_dim;
+    const int time_decay_extra_dim = hparams.time_decay_extra_dim;
+    const int head_size            = hparams.wkv_head_size;
+    const int attn_key_value_size  = hparams.n_head_kv() == 0 || n_embd / head_size == hparams.n_head_kv() ? n_embd : hparams.n_head_kv() * head_size;
+
+    if (my_rank == 0) {
+        model.tok_embd    = ml.create_tensor(ctx_input, tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0, set_needed);
+        model.output_norm = ml.create_tensor(ctx_output, tn(LLM_TENSOR_OUTPUT_NORM, "weight"), {n_embd}, 0, set_needed);
+        model.output_norm_b = ml.create_tensor(ctx_output, tn(LLM_TENSOR_OUTPUT_NORM, "bias"), {n_embd}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        model.output      = ml.create_tensor(ctx_output_split, tn(LLM_TENSOR_OUTPUT, "weight"), {n_embd, n_vocab}, 0, set_needed);
+    }
+
+    for (int i = 0; i < n_layer; ++i) {
+        if (!this_layer_is_mine(i, n_world, my_rank, n_layer_window)) {
+            continue;
+        }
+
+        int local_i = map_layer_to_local_id(i, n_world, my_rank, n_layer_window);
+        ggml_context * ctx_layer = ctx_for_layer(local_i);
+        auto & layer = model.layers[local_i];
+
+        layer.attn_norm   = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_NORM, "weight", i), {n_embd}, 0, set_needed);
+
+        layer.time_mix_w1 = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_W1, "weight", i), {n_embd, time_mix_extra_dim * 5}, 0, set_needed);
+        layer.time_mix_w2 = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_W2, "weight", i), {time_mix_extra_dim, n_embd, 5}, 0, set_needed);
+
+        layer.time_mix_lerp_x = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_LERP_X, "weight", i), {n_embd, 1, 1}, 0, set_needed);
+        layer.time_mix_lerp_fused = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_LERP_FUSED, "weight", i), {n_embd, 1, 1, 5}, 0, set_needed);
+
+        layer.time_mix_first = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_FIRST, "weight", i), {head_size, n_embd / head_size}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        layer.time_mix_decay = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_DECAY, "weight", i), {n_embd}, 0, set_needed);
+        layer.time_mix_decay_w1 = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_DECAY_W1, "weight", i), {n_embd, time_decay_extra_dim}, 0, set_needed);
+        layer.time_mix_decay_w2 = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_DECAY_W2, "weight", i), {time_decay_extra_dim, n_embd}, 0, set_needed);
+        layer.time_mix_key = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_KEY, "weight", i), {n_embd, attn_key_value_size}, 0, set_needed);
+        layer.time_mix_value = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_VALUE, "weight", i), {n_embd, attn_key_value_size}, 0, set_needed);
+        layer.time_mix_receptance = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_RECEPTANCE, "weight", i), {n_embd, n_embd}, 0, set_needed);
+        layer.time_mix_gate = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_GATE, "weight", i), {n_embd, n_embd}, 0, set_needed);
+        layer.time_mix_key_b = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_KEY, "bias", i), {attn_key_value_size}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        layer.time_mix_value_b = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_VALUE, "bias", i), {attn_key_value_size}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        layer.time_mix_receptance_b = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_RECEPTANCE, "bias", i), {n_embd}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        layer.time_mix_output = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_TIME_MIX_OUTPUT, "weight", i), {n_embd, n_embd}, 0, set_needed);
+
+        layer.ffn_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0, set_needed);
+        layer.ffn_gate = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd, n_ff}, 0, set_needed);
+        layer.ffn_down = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0, set_needed);
+        layer.ffn_up   = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff}, 0, set_needed);
     }
 }
 
@@ -9572,6 +9708,9 @@ static bool llm_load_tensors_impl(
                         layer.ffn_up   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd,   n_ff});
                     }
                 } break;
+            case LLM_ARCH_RWKV6QWEN2:
+                llm_load_rwkv6qwen2_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);
+                break;
             case LLM_ARCH_RWKV6:
                 {
                     model.tok_embd = ml.create_tensor(ctx_input, tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab});
@@ -10710,8 +10849,8 @@ static struct ggml_tensor * llm_build_rwkv6_time_mix(
     size_t n_seq_tokens = cur->ne[1];
     size_t n_seqs       = cur->ne[2];
 
-    size_t head_size  = layer->time_mix_first->ne[0];
-    size_t head_count = layer->time_mix_first->ne[1];
+    size_t head_size  = layer->time_mix_first ? layer->time_mix_first->ne[0] : lctx.model.hparams.wkv_head_size;
+    size_t head_count = layer->time_mix_first ? layer->time_mix_first->ne[1] : n_embd / lctx.model.hparams.wkv_head_size;
 
     size_t n_tokens = n_seqs * n_seq_tokens;
 
@@ -10749,63 +10888,47 @@ static struct ggml_tensor * llm_build_rwkv6_time_mix(
     struct ggml_tensor *mr = ggml_view_2d(ctx, xxx, n_embd, n_tokens, xxx->nb[1], n_embd * n_tokens * 3 * sizeof(float));
     struct ggml_tensor *mg = ggml_view_2d(ctx, xxx, n_embd, n_tokens, xxx->nb[1], n_embd * n_tokens * 4 * sizeof(float));
 
-    struct ggml_tensor * xw = ggml_add(
-        ctx,
-        ggml_mul(
+    struct ggml_tensor * xw, * xk2, * xv2, * xr2, * xg2;
+    if (layer->time_mix_lerp_fused) {
+        // fused lerp (rwkv6qwen2 / qrwkv): xxx = (xxx + lerp_fused) * sx + cur
+        sx  = ggml_reshape_3d(ctx, sx,  n_embd, 1, n_tokens);
+        cur = ggml_reshape_3d(ctx, cur, n_embd, 1, n_tokens);
+        struct ggml_tensor * xxx2 = ggml_mul(
             ctx,
-            ggml_add(ctx, mw, layer->time_mix_lerp_w),
+            ggml_add(ctx, xxx, layer->time_mix_lerp_fused),
             sx
-        ),
-        cur
-    );
+        );
+        xxx2 = ggml_add(ctx, xxx2, cur);
+        xw  = ggml_view_2d(ctx, xxx2, n_embd, n_tokens, xxx2->nb[1], n_embd * n_tokens * 0 * sizeof(float));
+        xk2 = ggml_view_2d(ctx, xxx2, n_embd, n_tokens, xxx2->nb[1], n_embd * n_tokens * 1 * sizeof(float));
+        xv2 = ggml_view_2d(ctx, xxx2, n_embd, n_tokens, xxx2->nb[1], n_embd * n_tokens * 2 * sizeof(float));
+        xr2 = ggml_view_2d(ctx, xxx2, n_embd, n_tokens, xxx2->nb[1], n_embd * n_tokens * 3 * sizeof(float));
+        xg2 = ggml_view_2d(ctx, xxx2, n_embd, n_tokens, xxx2->nb[1], n_embd * n_tokens * 4 * sizeof(float));
+    } else {
+        xw = ggml_add(ctx, ggml_mul(ctx, ggml_add(ctx, mw, layer->time_mix_lerp_w), sx), cur);
+        xk2 = ggml_add(ctx, ggml_mul(ctx, ggml_add(ctx, mk, layer->time_mix_lerp_k), sx), cur);
+        xv2 = ggml_add(ctx, ggml_mul(ctx, ggml_add(ctx, mv, layer->time_mix_lerp_v), sx), cur);
+        xr2 = ggml_add(ctx, ggml_mul(ctx, ggml_add(ctx, mr, layer->time_mix_lerp_r), sx), cur);
+        xg2 = ggml_add(ctx, ggml_mul(ctx, ggml_add(ctx, mg, layer->time_mix_lerp_g), sx), cur);
+    }
 
-    struct ggml_tensor * xk = ggml_add(
-        ctx,
-        ggml_mul(
-            ctx,
-            ggml_add(ctx, mk, layer->time_mix_lerp_k),
-            sx
-        ),
-        cur
-    );
+    const bool is_qrwkv = layer->time_mix_first == nullptr;
+    const int64_t n_head_kv = lctx.model.hparams.n_head_kv();
 
-    struct ggml_tensor * xv = ggml_add(
-        ctx,
-        ggml_mul(
-            ctx,
-            ggml_add(ctx, mv, layer->time_mix_lerp_v),
-            sx
-        ),
-        cur
-    );
-
-    struct ggml_tensor * xr = ggml_add(
-        ctx,
-        ggml_mul(
-            ctx,
-            ggml_add(ctx, mr, layer->time_mix_lerp_r),
-            sx
-        ),
-        cur
-    );
-
-    struct ggml_tensor * xg = ggml_add(
-        ctx,
-        ggml_mul(
-            ctx,
-            ggml_add(ctx, mg, layer->time_mix_lerp_g),
-            sx
-        ),
-        cur
-    );
-
-    struct ggml_tensor * r = ggml_reshape_4d(ctx, llm_build_lora_mm(lctx, ctx, layer->time_mix_receptance, xr), head_size, 1,         head_count, n_tokens);
-    struct ggml_tensor * k = ggml_reshape_4d(ctx, llm_build_lora_mm(lctx, ctx, layer->time_mix_key,        xk), 1,         head_size, head_count, n_tokens);
-    struct ggml_tensor * v = ggml_reshape_4d(ctx, llm_build_lora_mm(lctx, ctx, layer->time_mix_value,      xv), head_size, 1,         head_count, n_tokens);
-    struct ggml_tensor * g = ggml_silu(
-        ctx,
-        llm_build_lora_mm(lctx, ctx, layer->time_mix_gate, xg)
-    );
+    struct ggml_tensor * r = llm_build_lora_mm(lctx, ctx, layer->time_mix_receptance, xr2);
+    struct ggml_tensor * k = llm_build_lora_mm(lctx, ctx, layer->time_mix_key,        xk2);
+    struct ggml_tensor * v = llm_build_lora_mm(lctx, ctx, layer->time_mix_value,      xv2);
+    if (layer->time_mix_receptance_b) {
+        r = ggml_add(ctx, r, layer->time_mix_receptance_b);
+    }
+    if (layer->time_mix_key_b) {
+        k = ggml_add(ctx, k, layer->time_mix_key_b);
+    }
+    if (layer->time_mix_value_b) {
+        v = ggml_add(ctx, v, layer->time_mix_value_b);
+    }
+    struct ggml_tensor * g = llm_build_lora_mm(lctx, ctx, layer->time_mix_gate, xg2);
+    g = is_qrwkv ? ggml_sigmoid(ctx, g) : ggml_silu(ctx, g);
 
     struct ggml_tensor * w = ggml_mul_mat(
         ctx,
@@ -10818,25 +10941,56 @@ static struct ggml_tensor * llm_build_rwkv6_time_mix(
 
     w = ggml_add(ctx, w, ggml_reshape_1d(ctx, layer->time_mix_decay, n_embd));
     w = ggml_exp(ctx, ggml_neg(ctx, ggml_exp(ctx, w)));
-    w = ggml_reshape_4d(ctx, w, 1, head_size, head_count, n_tokens);
 
-    k = ggml_transpose(ctx, k);
-    v = ggml_transpose(ctx, v);
-    r = ggml_transpose(ctx, r);
+    if (!is_qrwkv) {
+        r = ggml_reshape_4d(ctx, r, head_size, 1,         head_count, n_tokens);
+        k = ggml_reshape_4d(ctx, k, 1,         head_size, head_count, n_tokens);
+        v = ggml_reshape_4d(ctx, v, head_size, 1,         head_count, n_tokens);
+        w = ggml_reshape_4d(ctx, w, 1, head_size, head_count, n_tokens);
 
-    struct ggml_tensor * wkv_output = ggml_rwkv_wkv(ctx, k, v, r, layer->time_mix_first, w, *wkv_state);
-    cur = ggml_view_1d(ctx, wkv_output, n_embd * n_tokens, 0);
-    *wkv_state = ggml_view_1d(ctx, wkv_output, n_embd * head_size * n_seqs, n_embd * n_tokens * sizeof(float));
+        k = ggml_transpose(ctx, k);
+        v = ggml_transpose(ctx, v);
+        r = ggml_transpose(ctx, r);
 
-    // group norm with head_count groups
-    cur = ggml_reshape_3d(ctx, cur, n_embd / head_count, head_count, n_tokens);
-    cur = ggml_norm(ctx, cur, 64e-5f);
+        struct ggml_tensor * wkv_output = ggml_rwkv_wkv(ctx, k, v, r, layer->time_mix_first, w, *wkv_state);
+        cur = ggml_view_1d(ctx, wkv_output, n_embd * n_tokens, 0);
+        *wkv_state = ggml_view_1d(ctx, wkv_output, n_embd * head_size * n_seqs, n_embd * n_tokens * sizeof(float));
 
-    // Convert back to regular vectors.
-    cur = ggml_reshape_2d(ctx, cur, n_embd, n_tokens);
-    cur = ggml_add(ctx, ggml_mul(ctx, cur, layer->time_mix_ln), layer->time_mix_ln_b);
+        // group norm with head_count groups
+        cur = ggml_reshape_3d(ctx, cur, n_embd / head_count, head_count, n_tokens);
+        cur = ggml_norm(ctx, cur, 64e-5f);
 
-    cur = ggml_mul(ctx, cur, g);
+        // Convert back to regular vectors.
+        cur = ggml_reshape_2d(ctx, cur, n_embd, n_tokens);
+        cur = ggml_add(ctx, ggml_mul(ctx, cur, layer->time_mix_ln), layer->time_mix_ln_b);
+    } else {
+        // qrwkv (rwkv6qwen2): gated linear attention
+        const int64_t head_count_kv = n_head_kv ? n_head_kv : head_count;
+        if (head_count_kv != head_count) {
+            GGML_ASSERT(head_count % head_count_kv == 0);
+            k = ggml_reshape_4d(ctx, k, head_size, 1, head_count_kv, n_tokens);
+            v = ggml_reshape_4d(ctx, v, head_size, 1, head_count_kv, n_tokens);
+            struct ggml_tensor * tmp = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, head_size, head_count / head_count_kv, head_count_kv, n_tokens);
+            k = ggml_repeat(ctx, k, tmp);
+            v = ggml_repeat(ctx, v, tmp);
+        }
+        k = ggml_reshape_3d(ctx, k, head_size, head_count, n_tokens);
+        v = ggml_reshape_3d(ctx, v, head_size, head_count, n_tokens);
+        r = ggml_reshape_3d(ctx, r, head_size, head_count, n_tokens);
+        w = ggml_reshape_3d(ctx, w, head_size, head_count, n_tokens);
+        g = ggml_reshape_3d(ctx, g, head_size, head_count, n_tokens);
+
+        // k = k * (1 - w)
+        k = ggml_sub(ctx, k, ggml_mul(ctx, k, w));
+
+        // note: the op takes the decay w as its "gate" parameter; the
+        // sigmoid gate g is applied outside via a plain elementwise mul
+        struct ggml_tensor * wkv_output = ggml_gated_linear_attn(ctx, k, v, r, w, *wkv_state, powf(head_size, -0.5f));
+        cur = ggml_view_1d(ctx, wkv_output, n_embd * n_tokens, 0);
+        *wkv_state = ggml_view_1d(ctx, wkv_output, n_embd * head_size * n_seqs, n_embd * n_tokens * sizeof(float));
+    }
+
+    cur = ggml_mul(ctx, ggml_reshape_2d(ctx, cur, n_embd, n_tokens), ggml_reshape_2d(ctx, g, n_embd, n_tokens));
     cur = llm_build_lora_mm(lctx, ctx, layer->time_mix_output, cur);
 
     return ggml_reshape_3d(ctx, cur, n_embd, n_seq_tokens, n_seqs);
@@ -17558,6 +17712,170 @@ struct llm_build_context {
         return gf;
     }
 
+        // RWKV6-Qwen2: windowed variant modeled on build_rwkv6(), with RMS norms,
+    // a single token shift, a gated-linear-attention time-mix and a swiglu FFN.
+    std::vector<ggml_cgraph *> build_rwkv6qwen2() {
+        // Token shift state dimension is 1 * n_embd for this variant
+        GGML_ASSERT(n_embd == hparams.n_embd_k_s());
+
+        const int64_t n_seqs = batch.n_seqs;
+        const int64_t n_seq_tokens = batch.n_seq_tokens;
+        const int64_t n_tokens = batch.n_tokens;
+        GGML_ASSERT(n_seqs != 0);
+        GGML_ASSERT(batch.equal_seqs);
+        GGML_ASSERT(n_tokens == n_seq_tokens * n_seqs);
+
+        std::vector<struct ggml_cgraph *> sub_gfs;
+        struct ggml_cgraph * sub_gf = nullptr;
+        struct ggml_tensor * cur    = nullptr;
+        struct ggml_tensor * inpL   = nullptr;
+        struct ggml_tensor * inpB   = nullptr;
+        const  uint32_t      n_world = this->cparams.n_world;
+        const  uint32_t      my_rank = this->cparams.rank;
+        const  uint32_t    * n_layer_window = this->cparams.n_layer_window;
+
+        struct ggml_tensor * state_copy = build_inp_s_copy();
+        struct ggml_tensor * state_mask = build_inp_s_mask();
+
+        if (my_rank == 0) {
+            sub_gf = ggml_new_graph_custom(ctx0, llama_model_max_nodes(model), false);
+            inpL = llm_build_inp_embd(ctx0, lctx, hparams, batch, model.tok_embd, cb);
+            ggml_build_forward_expand(sub_gf, inpL);
+            sub_gfs.push_back(sub_gf);
+            sub_gf = nullptr;
+            inpL   = nullptr;
+        }
+
+        inpB = llm_build_backend_embd(ctx0, lctx, hparams, batch, cb);
+
+        for (int il = 0; il < n_layer; ++il) {
+            if (!this_layer_is_mine(il, n_world, my_rank, n_layer_window)) {
+                if (sub_gf != nullptr && inpL != nullptr) {
+                    ggml_build_forward_expand(sub_gf, cur);
+                    sub_gfs.push_back(sub_gf);
+                    sub_gf = nullptr;
+                }
+                if (inpL != inpB) {
+                    inpL = inpB;
+                }
+                continue;
+            }
+
+            if (inpL == nullptr) {
+                inpL = inpB;
+            }
+            if (sub_gf == nullptr) {
+                sub_gf = ggml_new_graph_custom(ctx0, llama_model_max_nodes(model), false);
+            }
+
+            int local_il = map_layer_to_local_id(il, n_world, my_rank, n_layer_window);
+            const llama_layer * layer = &model.layers[local_il];
+
+            // (ab)using the KV cache to store the states
+            struct ggml_tensor * token_shift = llm_build_copy_mask_state(ctx0,
+                    sub_gf, kv_self.k_l[local_il], state_copy, state_mask,
+                    hparams.n_embd_k_s(), kv_self.size, kv_head, n_kv, n_seqs);
+            struct ggml_tensor * wkv_states = llm_build_copy_mask_state(ctx0,
+                    sub_gf, kv_self.v_l[local_il], state_copy, state_mask,
+                    hparams.n_embd_v_s(), kv_self.size, kv_head, n_kv, n_seqs);
+
+            cur = ggml_reshape_3d(ctx0, inpL, n_embd, n_seq_tokens, n_seqs);
+            token_shift = ggml_reshape_3d(ctx0, token_shift, n_embd, 1, n_seqs);
+
+            struct ggml_tensor * x_norm_att = llm_build_norm(ctx0, cur, hparams, layer->attn_norm, layer->attn_norm_b, LLM_NORM_RMS, cb, il);
+
+            struct ggml_tensor * x_prev = ggml_concat(
+                ctx0,
+                token_shift,
+                ggml_view_3d(ctx0, x_norm_att, n_embd, n_seq_tokens - 1, n_seqs, x_norm_att->nb[1], x_norm_att->nb[2], 0),
+                1
+            );
+
+            cur = llm_build_rwkv6_time_mix(lctx, ctx0, layer, x_norm_att, x_prev, &wkv_states);
+            ggml_build_forward_expand(sub_gf, cur);
+            ggml_build_forward_expand(
+                sub_gf,
+                ggml_cpy(
+                    ctx0,
+                    wkv_states,
+                    ggml_view_1d(
+                        ctx0,
+                        kv_self.v_l[local_il],
+                        hparams.n_embd_v_s() * n_seqs,
+                        hparams.n_embd_v_s() * kv_head * ggml_element_size(kv_self.v_l[local_il])
+                    )
+                )
+            );
+
+            // store the last normed hidden state of each sequence as the new
+            // token shift (upstream rwkv6qwen2 semantics)
+            struct ggml_tensor * last_norm_att = ggml_view_3d(ctx0, x_norm_att, n_embd, 1, n_seqs, x_norm_att->nb[1], x_norm_att->nb[2], (n_seq_tokens-1)*n_embd*ggml_element_size(x_norm_att));
+            ggml_build_forward_expand(
+                sub_gf,
+                ggml_cpy(
+                    ctx0,
+                    ggml_view_1d(ctx0, last_norm_att, n_embd * n_seqs, 0),
+                    ggml_view_1d(ctx0, kv_self.k_l[local_il], hparams.n_embd_k_s() * n_seqs, hparams.n_embd_k_s() * kv_head * ggml_element_size(kv_self.k_l[local_il]))
+                )
+            );
+
+            struct ggml_tensor * ffn_inp = ggml_add(ctx0, cur, inpL);
+            cb(ffn_inp, "ffn_inp", il);
+
+            cur   = ggml_reshape_2d(ctx0, cur,     n_embd, n_tokens);
+            ffn_inp = ggml_reshape_2d(ctx0, ffn_inp, n_embd, n_tokens);
+
+            if (il == n_layer - 1) {
+                struct ggml_tensor * inp_out_ids = build_inp_out_ids();
+                cur     = ggml_get_rows(ctx0, cur,     inp_out_ids);
+                ffn_inp = ggml_get_rows(ctx0, ffn_inp, inp_out_ids);
+            }
+
+            cur = llm_build_norm(ctx0, ffn_inp, hparams, layer->ffn_norm, layer->ffn_norm_b, LLM_NORM_RMS, cb, il);
+            cb(cur, "ffn_norm", il);
+
+            cur = llm_build_ffn(ctx0, lctx, cur,
+                    model.layers[local_il].ffn_up,   NULL, NULL,
+                    model.layers[local_il].ffn_gate, NULL, NULL,
+                    model.layers[local_il].ffn_down, NULL, NULL,
+                    NULL,
+                    LLM_FFN_SILU, LLM_FFN_PAR, cb, il);
+            cb(cur, "ffn_out", il);
+
+            cur = ggml_add(ctx0, cur, ffn_inp);
+
+            cur = lctx.cvec.apply_to(ctx0, cur, il);
+            cb(cur, "l_out", il);
+
+            // input for next layer
+            inpL = cur;
+        }
+
+        if (sub_gf != nullptr) {
+            ggml_build_forward_expand(sub_gf, cur);
+            sub_gfs.push_back(sub_gf);
+            sub_gf = nullptr;
+        }
+
+        if (my_rank == 0) {
+            sub_gf = ggml_new_graph_custom(ctx0, llama_model_max_nodes(model), false);
+
+            cur = llm_build_out_embd(ctx0, lctx, hparams, cb);
+
+            cur = llm_build_norm(ctx0, cur, hparams, model.output_norm, model.output_norm_b, LLM_NORM_RMS, cb, -1);
+            cb(cur, "result_norm", -1);
+
+            cur = llm_build_lora_mm(lctx, ctx0, model.output, cur);
+            cb(cur, "result_output", -1);
+
+            ggml_build_forward_expand(sub_gf, cur);
+            sub_gfs.push_back(sub_gf);
+            sub_gf = nullptr;
+        }
+
+        return sub_gfs;
+    }
+
     // ref: https://github.com/facebookresearch/chameleon
     // based on the original build_llama() function, changes:
     //   * qk-norm
@@ -17833,7 +18151,7 @@ static std::vector<struct ggml_cgraph *> llama_build_graph(
 
     llm.init();
 
-    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE) && "this model is currently not supported.\n");
+    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2) && "this model is currently not supported.\n");
 
     switch (model.arch) {
         case LLM_ARCH_LLAMA:
@@ -18023,6 +18341,10 @@ static std::vector<struct ggml_cgraph *> llama_build_graph(
         case LLM_ARCH_RWKV6:
             {
                 result.push_back(llm.build_rwkv6());
+            } break;
+        case LLM_ARCH_RWKV6QWEN2:
+            {
+                result = llm.build_rwkv6qwen2();
             } break;
         case LLM_ARCH_CHAMELEON:
             {
@@ -22323,6 +22645,7 @@ enum llama_rope_type llama_rope_type(const struct llama_model * model) {
         case LLM_ARCH_T5ENCODER:
         case LLM_ARCH_JAIS:
         case LLM_ARCH_RWKV6:
+        case LLM_ARCH_RWKV6QWEN2:
             return LLAMA_ROPE_TYPE_NONE;
 
         // use what we call a normal RoPE, operating on pairs of consecutive head values
@@ -23219,6 +23542,7 @@ bool llama_model_is_recurrent(const struct llama_model * model) {
     switch (model->arch) {
         case LLM_ARCH_MAMBA:  return true;
         case LLM_ARCH_RWKV6:  return true;
+        case LLM_ARCH_RWKV6QWEN2:  return true;
         default:              return false;
     }
 }

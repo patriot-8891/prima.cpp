@@ -33,6 +33,11 @@ this is a personal fork; do **not** open PRs to upstream.
     record the facts (what was tried, what was observed) and ask the
     user to switch back to **Plan** for a corrected plan. Do not
     improvise around an unapproved change of direction.
+    A failed validation (crash, assert, logits mismatch) is off-script
+    by definition: run at most 1–2 diagnostic commands to characterize
+    the failure, then stop and report facts + hypothesis. Do not start
+    analysis campaigns in Act mode (dump diffing, numpy simulations,
+    new helper scripts) — those belong in Plan.
 
 ## Build
 
@@ -63,6 +68,13 @@ Do not test with larger models.
   - rank 0: `./llama-cli -m model.gguf -c 1024 -n 8 -p 'hi' --world 2 --rank 0 --master 127.0.0.1 --next 127.0.0.1`
 - Distributed, manual (skips profiling): add `-lw "12,12"` on rank 0
   and `-ngl 12` on rank 1.
+- **`-lw` requires `--world N`**: a single-process run with `-lw '1,1'`
+  sets `n_world=1` while the window has 2 entries —
+  `map_layer_to_local_id` then returns an index outside the per-rank
+  KV cache (`k_l`) → segfault in the builder. Also pass `-lw` on **both**
+  ranks in world-2 manual runs: a worker without `-lw` has an all-zero
+  window at context creation (`this_layer_is_mine` loops forever) and
+  takes the auto-schedule path while rank 0 takes the manual one.
 - `--gpu-mem N` caps the VRAM budget; `-mg N` (`--main-gpu`) selects
   the Vulkan device (profiler and context honor it).
 - Server smoke test: `./llama-server ... --world 2 --rank 0 ... --host 127.0.0.1 --port 8080`,
@@ -121,6 +133,18 @@ so keep a reference clone to consult instead of guessing:
 - `llama-eval-callback` in this fork prints `ggml_debug:` lines (upstream
   prints `common_debug_cb_eval:`); compare per-op tensors by op + dims,
   block sums if element order differs.
+- **Synthetic rwkv6 models: `time_mix_lerp_fused` must be F32.** The
+  generator (`gen_synthetic_gguf.py`) keeps it in F32 (mirroring the
+  upstream rwkv conversion); an older `f16-rwkv6qwen2.gguf` with an F16
+  lerp_fused aborts on CPU (`ggml_compute_forward_add` GGML_ABORT).
+  Vulkan tolerates the F16+F32 mix, so GPU-only world-1 testing hides
+  it — CPU/world-2 ranks catch it.
+- **`compare_debug.py` and world-2 logs**: VIEW/RESHAPE nodes with
+  `{0, 1, 1, 1}` have no array dump and are skipped; OCCUR MISMATCH on
+  anonymous `(view)`/`(reshaped)` keys in world-2 comparisons are
+  phantom name collisions (each rank sees half the graph, so
+  occurrences halve vs world-1) — only named tensors and value DIFF
+  lines are meaningful.
 - **`Vcur` must stay 2D** `{n_embd_v_gqa, n_tokens}` when passed into
   `llm_build_kv_store`: the fork's (old-upstream-era) non-FA path does
   `ggml_transpose` + `ggml_cpy` into a 2D view, and a 3D `Vcur`
