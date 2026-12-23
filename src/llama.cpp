@@ -23413,6 +23413,9 @@ void llama_model_n_flops(
             case LLM_ARCH_QWEN3MOE:
                 llm_load_qwen3moe_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);
                 break;
+            case LLM_ARCH_RWKV6QWEN2:
+                llm_load_rwkv6qwen2_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);
+                break;
             default:
                 throw std::runtime_error("unsupported architecture\n");
     }
@@ -23457,6 +23460,20 @@ void llama_model_n_flops(
             } else if (blk_suffix == "ffn_up.weight") {
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_ff);
                 count_n_flops (n_flops,  GGML_TYPE_F32, PROFILER_LAYER_BACKEND, n_ff); // silu(gate(x)) * up(x)
+            } else if (blk_suffix.compare(0, 9, "time_mix_") == 0 || blk_suffix.compare(0, 12, "channel_mix_") == 0) {
+                // rwkv6 / rwkv6qwen2: the time-mix (token-shift attention) tensors.
+                // Weight matrices cost 2 flops per element (matmul); elementwise
+                // tensors (lerp_*, decay) are slightly overestimated, which is
+                // acceptable for scheduling purposes
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * ggml_nelements(cur));
+                if (blk_suffix == "time_mix_key.weight"    || blk_suffix == "time_mix_value.weight" ||
+                    blk_suffix == "time_mix_receptance.weight" || blk_suffix == "time_mix_gate.weight" ||
+                    blk_suffix == "time_mix_output.weight") {
+                    // gated linear attention state update + read (recurrent, no KV cache):
+                    // k^T v outer product and q @ state per token
+                    count_n_flops (n_flops,  GGML_TYPE_F32, PROFILER_LAYER_BACKEND, 2 * n_embd * n_embd);
+                    n_bytes->nb_attn_q_w = std::max(n_bytes->nb_attn_q_w, (int64_t)ggml_nbytes(cur));
+                }
             } else if (blk_suffix == "attn_q.bias" || blk_suffix == "attn_k.bias" || blk_suffix == "attn_v.bias" || blk_suffix == "blk.0.attn_output.bias" || blk_suffix == "ffn_down.bias") {
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, n_embd);
             } else if (blk_suffix == "ffn_gate.bias" || blk_suffix == "ffn_up.bias") {

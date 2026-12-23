@@ -36,6 +36,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cinttypes>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -3553,16 +3554,25 @@ int main(int argc, char ** argv) {
         llama_backend_free();
     };
 
-    // bind HTTP listen port, run the HTTP server in a thread
-    if (!svr->bind_to_port(params.hostname, params.port)) {
-        LOG_ERR("%s: couldn't bind HTTP server socket, hostname: %s, port: %d\n", __func__, params.hostname.c_str(), params.port);
-        clean_up();
-        return 1;
-    }
-    std::thread t([&]() { svr->listen_after_bind(); });
-    svr->wait_until_ready();
+    // HTTP listener thread (started only on the master rank)
+    std::thread t;
 
-    LOG_INF("%s: HTTP server is listening, hostname: %s, port: %d, http threads: %d\n", __func__, params.hostname.c_str(), params.port, params.n_threads_http);
+    // in a distributed world (n_world > 1) only the master rank serves HTTP;
+    // worker ranks join the decode loop after the model is loaded below
+    const bool is_http_master = (params.n_world == 1 || params.rank == 0);
+
+    // bind HTTP listen port, run the HTTP server in a thread
+    if (is_http_master) {
+        if (!svr->bind_to_port(params.hostname, params.port)) {
+            LOG_ERR("%s: couldn't bind HTTP server socket, hostname: %s, port: %d\n", __func__, params.hostname.c_str(), params.port);
+            clean_up();
+            return 1;
+        }
+        t = std::thread([&]() { svr->listen_after_bind(); });
+        svr->wait_until_ready();
+
+        LOG_INF("%s: HTTP server is listening, hostname: %s, port: %d, http threads: %d\n", __func__, params.hostname.c_str(), params.port, params.n_threads_http);
+    }
 
     // load the model
     LOG_INF("%s: loading model\n", __func__);
@@ -3571,9 +3581,43 @@ int main(int argc, char ** argv) {
         char * stop_signal = nullptr;
         llama_free_sockets(ctx_server.ctx, &stop_signal);
         clean_up();
-        t.join();
+        if (t.joinable()) {
+            t.join();
+        }
         LOG_ERR("%s: exiting due to model loading error\n", __func__);
         return 1;
+    }
+
+    // distributed mode (world > 1): non-master ranks do not serve HTTP.
+    // They must call llama_decode in lockstep with the master (which sends
+    // the batch metadata via llama_recv_meta and participates in the tensor
+    // exchange), exactly like examples/main/main.cpp does. Without this loop
+    // the master's decode blocks forever waiting for the worker.
+    if (params.n_world > 1 && params.rank != 0) {
+        LOG_INF("%s: worker rank %u of %u, entering the decode loop\n",
+                __func__, params.rank, params.n_world);
+
+        char * stop_signal = nullptr;
+        std::thread signal_thread(llama_free_sockets, ctx_server.ctx, &stop_signal);
+
+        while (true) {
+            // empty batch: the real batch arrives from the master via
+            // llama_recv_meta inside llama_decode
+            llama_decode(ctx_server.ctx, llama_batch_get_one(nullptr, 0, 0, 0));
+            if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+                break;
+            }
+        }
+
+        if (signal_thread.joinable()) {
+            signal_thread.join();
+        }
+        LOG_INF("%s: worker rank %u exiting\n", __func__, params.rank);
+
+        llama_free(ctx_server.ctx);
+        llama_free_model(ctx_server.model);
+        llama_backend_free();
+        return 0;
     }
 
     ctx_server.init();

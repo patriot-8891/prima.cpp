@@ -876,15 +876,14 @@ static bool assign_layers_to_device(
     // model-specific constants
     const int n_embd_k_gqa = llama_model_n_embd_k_gqa(model);
     const int n_embd_v_gqa = llama_model_n_embd_v_gqa(model);
-    if (n_embd_k_gqa <= 0 || n_embd_v_gqa <= 0) {
-        LOG_ERR("Invalid model parameters,n_embd_k_gqa and n_embd_v_gqa cannot be less than 0");
-        return false;
-    }
+    // recurrent models (rwkv6qwen2, mamba) have no KV cache: their state
+    // size is constant, so the per-token KV memory term below is zero
+    const bool has_kv_cache = (n_embd_k_gqa > 0 && n_embd_v_gqa > 0);
     const int n_kv         = cparams.n_ctx;
 
     const int64_t b        = dev_info_set[0].model_bytes.nb_layer;
     const int64_t bo       = dev_info_set[0].model_bytes.nb_output;
-    const int64_t b_prime  = b + 2 * (n_embd_k_gqa + n_embd_v_gqa) * n_kv;
+    const int64_t b_prime  = b + (has_kv_cache ? 2 * (n_embd_k_gqa + n_embd_v_gqa) * n_kv : 0);
 
 #if defined(USE_HIGHS) 
     const device_info &master = dev_info_set[0];
@@ -1101,8 +1100,9 @@ static bool assign_layers_to_device(
 
             int  l_m          = w[m] * k;  // total number of layers assigned to device m
             int  l_m_gpu      = n[m] * k;  // number of layers assigned to device m that run on GPU
-            bool condition1   = l_m * b + (bi / n_vocab + bo) * int(m == 0) + 2 * (n_embd_k_gqa + n_embd_v_gqa) * n_kv * l_m + c_cpu[m] > mem_budget[m] * GIGABYTE;
-            bool condition2   = l_m * b + (bi / n_vocab + bo) * int(m == 0) + 2 * (n_embd_k_gqa + n_embd_v_gqa) * n_kv * l_m + c_cpu[m] + c_gpu[m] > mem_budget[m] * GIGABYTE;
+            const int64_t kv_mem_term = has_kv_cache ? 2 * (n_embd_k_gqa + n_embd_v_gqa) * n_kv * l_m : 0;
+            bool condition1   = l_m * b + (bi / n_vocab + bo) * int(m == 0) + kv_mem_term + c_cpu[m] > mem_budget[m] * GIGABYTE;
+            bool condition2   = l_m * b + (bi / n_vocab + bo) * int(m == 0) + kv_mem_term + c_cpu[m] + c_gpu[m] > mem_budget[m] * GIGABYTE;
             bool condition3   = (l_m - l_m_gpu) * b_prime + (bi / n_vocab + bo) * int(m == 0) + c_cpu[m] > mem_budget[m] * GIGABYTE;
             bool is_slow_disk = disk_speed[m] < min_disk_read_speed;
 

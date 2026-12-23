@@ -159,16 +159,19 @@ so keep a reference clone to consult instead of guessing:
 - **`llama-simple` is broken in the fork** for every architecture
   (pre-existing: `init_tokenizer` never called → GGML_ABORT). Use
   `llama-eval-callback`/`llama-cli` for validation.
-- **World-2 auto crashes for rwkv6qwen2**: the profiler's
-  `llama_model_n_flops` (src/llama.cpp) has no rwkv6qwen2 case and
-  throws (`unsupported architecture`); `device_mem_copy` now skips
-  the memcpy benchmark for recurrent models. Implementing FLOPs
-  accounting for rwkv6qwen2 is a required follow-up for auto-schedule.
-- **World-2 `llama-server` hangs on generation**: prompt processing
-  completes on both ranks, then the master's decode stalls while the
-  worker sits in its own HTTP loop (both bind the HTTP port).
-  World-1 server works; world-2 manual via `llama-eval-callback` /
-  `llama-cli` works — server + world-2 needs a follow-up investigation.
+- **World-2 auto works for rwkv6qwen2** (was: profiler crash). Three
+  fixes: `llama_model_n_flops` handles `LLM_ARCH_RWKV6QWEN2` and its
+  `time_mix_*`/`channel_mix_*` tensor names; `device_mem_copy` skips
+  the memcpy benchmark for recurrent models; `assign_layers_to_device`
+  treats a missing KV cache (`n_embd_k/v_gqa == 0`) as zero KV memory
+  instead of erroring out. Note: auto-schedule on a single localhost
+  GPU still distorts metrics (master wins, worker exits as a weak
+  device) — a testing artifact, not a bug.
+- **World-2 `llama-server` works** (was: master's decode blocked
+  forever). `examples/server/server.cpp` now runs a worker loop on
+  non-master ranks (`llama_decode` with an empty batch + the
+  `llama_free_sockets` STOP thread, mirroring examples/main/main.cpp)
+  and only the master rank binds the HTTP port.
 - **`Vcur` must stay 2D** `{n_embd_v_gqa, n_tokens}` when passed into
   `llm_build_kv_store`: the fork's (old-upstream-era) non-FA path does
   `ggml_transpose` + `ggml_cpy` into a 2D view, and a 3D `Vcur`
