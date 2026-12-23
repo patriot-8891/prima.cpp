@@ -367,7 +367,12 @@ Not yet—but it's on the roadmap. Currently, prima.cpp can run on Linux, macOS,
 
 **6. Does it support Vulkan or AMD GPUs?**
 
-Not yet. Now prima.cpp supports only CUDA-based GPUs. Vulkan is in our roadmap, and AMD GPUs will be supported once we have that device.
+Yes, experimental Vulkan support was added in this fork. Build with `make GGML_VULKAN=1` (requires `vulkan-headers`, `vulkan-loader` and `glslc` from `glslang`); AMD GPUs via RADV work. The profiler measures Vulkan FLOPs/VRAM bandwidth, and the auto-scheduler can offload layers to Vulkan devices just like CUDA/Metal. Tested on a single AMD Radeon RX 550 (RADV POLARIS12); other vendors/drivers are untested.
+
+Caveats:
+- Use `--main-gpu N` (`-mg N`) to select the Vulkan device when a machine has several GPUs (the profiler and context also honor it).
+- If two ranks of a localhost test share one GPU, the profiler metrics of both ranks can collapse (the driver time-slices VRAM and falls back to system memory). On a real cluster each node profiles its own GPU, so this is a testing artifact, not a bug.
+- If you build with both `GGML_CUDA=1` and `GGML_VULKAN=1`, the CUDA profiling path wins (`#elif`) and Vulkan benchmarks are skipped.
 
 **7. Why did I get "No layer is assigned to me, exit"?**
 
