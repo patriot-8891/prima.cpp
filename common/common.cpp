@@ -1677,7 +1677,7 @@ static bool assign_layers_and_select_devices(
 // Model utils
 //
 
-struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
+static llama_init_result llama_init_from_gpt_params_impl(gpt_params & params) {
 
 #if !(defined(GGML_USE_METAL) || defined(GGML_USE_CUDA) || defined(GGML_USE_VULKAN))
     // reset n_gpu_layers to 0 if GPU is not used
@@ -1717,7 +1717,13 @@ struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
         return iparams;
     }
 
-    llama_model_loader * ml = llama_model_load(params.model.c_str(), model, &mparams);
+    llama_model_loader * ml = nullptr;
+    try {
+        ml = llama_model_load(params.model.c_str(), model, &mparams);
+    } catch (...) {
+        llama_free_model(model);
+        throw;
+    }
 
     if (params.reranking) {
         bool ok = true;
@@ -1750,7 +1756,13 @@ struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
     
     // create llama context
     struct llama_context_params cparams = llama_context_params_from_gpt_params(params);
-    llama_context * lctx                = llama_new_context_with_model(model, cparams);
+    llama_context * lctx                = nullptr;
+    try {
+        lctx = llama_new_context_with_model(model, cparams);
+    } catch (...) {
+        llama_free_model(model);
+        throw;
+    }
 
     if (n_world == 1) {
         uint32_t n_layers = llama_model_n_layers(model);
@@ -2032,6 +2044,19 @@ struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
     iparams.context = lctx;
 
     return iparams;
+}
+
+// llama_model_load() and the context constructor throw std::runtime_error on
+// failures such as an unsupported architecture (llm_load_arch); letting the
+// exception escape the C-ish API used std::terminate() and killed the
+// process with an abort() instead of a clean error message + exit.
+struct llama_init_result llama_init_from_gpt_params(gpt_params & params) {
+    try {
+        return llama_init_from_gpt_params_impl(params);
+    } catch (const std::exception & err) {
+        LOG_ERR("%s: error loading model '%s': %s\n", __func__, params.model.c_str(), err.what());
+        return llama_init_result{};
+    }
 }
 
 void llama_lora_adapters_apply(struct llama_context * ctx, std::vector<llama_lora_adapter_container> & lora_adapters) {

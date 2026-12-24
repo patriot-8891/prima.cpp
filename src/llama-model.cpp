@@ -323,7 +323,9 @@ static const char * llama_model_vocab_type_name(enum llama_vocab_type type){
 void llm_load_arch(llama_model_loader & ml, llama_model & model) {
     model.arch = ml.get_arch();
     if (model.arch == LLM_ARCH_UNKNOWN) {
-        throw std::runtime_error("unknown model architecture: '" + ml.get_arch_name() + "'");
+        throw std::runtime_error(
+            "unsupported model architecture: '" + ml.get_arch_name() + "' is not implemented by this build "
+            "(see src/llama-arch.cpp for the supported list, or src/models/unsupported.cpp for the fallback)");
     }
 }
 
