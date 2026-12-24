@@ -44,9 +44,26 @@ this is a personal fork; do **not** open PRs to upstream.
 - Vulkan: `make GGML_VULKAN=1 -j$(nproc)`
   (needs `vulkan-headers`, `vulkan-loader` and `glslc` from `glslang`)
 - CPU-only: `make -j$(nproc)`
+- **Portable (no-AVX2 hosts)**: `make PORTABLE=1 -j$(nproc)` →
+  `-march=x86-64-v2 -mtune=generic` (SSE4.2 baseline, e.g. Intel Celeron
+  N3000). The Makefile path compiles *all* ggml-cpu sources with one
+  global `-march` (no per-ISA fat objects / runtime dispatch), so
+  native-built binaries **illegal-instruction** on pre-AVX2 CPUs.
+  Verified: portable `llama-cli` has 0 AVX instructions, native has ~28k.
 - **IMPORTANT:** toggling `GGML_VULKAN` requires `make clean` first —
   stale objects cause link errors (`undefined reference to ggml_backend_vk_*`).
 - Binaries: `llama-cli`, `llama-server`, `profile-tool`.
+
+## Test machines
+
+- **host2** (dev box): 24 cores x86-64-v3 (AVX2/FMA), AMD RX 550
+  (RADV POLARIS12), IP `172.16.29.3/25`.
+- **srv1.net.lan**: Arch Linux, Intel Celeron N3000 — 2 cores,
+  **SSE4.2 only (no AVX/FMA)**, 7.4 GiB RAM, IP `172.16.29.5/25`
+  (same subnet, ~0.2 ms RTT). No `vulkan-headers`, no `cmake` — build
+  `PORTABLE=1` on host2 and `scp` the binary (+ model) to `/root/prima`.
+  **Passive cooling**: ~69–71 °C idle (high=90) — keep runs short
+  (`-t 2`, small models, `timeout`, stop above ~85 °C).
 
 ## Test models
 
@@ -75,6 +92,16 @@ Do not test with larger models.
   - rank 0: `./llama-cli -m model.gguf -c 1024 -n 8 -p 'hi' --world 2 --rank 0 --master 127.0.0.1 --next 127.0.0.1`
 - Distributed, manual (skips profiling): add `-lw "12,12"` on rank 0
   and `-ngl 12` on rank 1.
+- Distributed, **multi-machine** (validated host2 ↔ srv1): ports are
+  `data=9000+rank`, `signal=10000+rank`; every rank binds its own,
+  `--next` = the *next* rank's IP (last rank wraps to the master),
+  `--master` = master IP (used by middle ranks only); workers without
+  `-ngl` stay CPU-only:
+  - srv1 (rank 1, CPU): `./llama-cli -m model.gguf -c 256 --world 2
+    --rank 1 --master 172.16.29.3 --next 172.16.29.3 -lw "16,8" -t 2`
+  - host2 (rank 0, GPU): `./llama-cli -m model.gguf -c 256 -n 8 --temp 0
+    -p '...' --world 2 --rank 0 --master 172.16.29.3 --next 172.16.29.5
+    -lw "16,8" -ngl 16`
 - **`-lw` requires `--world N`**: a single-process run with `-lw '1,1'`
   sets `n_world=1` while the window has 2 entries —
   `map_layer_to_local_id` then returned an index outside the per-rank
@@ -187,6 +214,11 @@ so keep a reference clone to consult instead of guessing:
 - **`llama-server` segfaults on SIGTERM/SIGINT shutdown (exit 139)** —
   pre-existing, fork-wide (all models, world-1 too), happens in teardown
   after requests are served. Not investigated yet; see TODO.md.
+  Confirmed multi-machine too: the srv1 worker prints
+  `worker rank 1 exiting` (STOP received over the network) and *then*
+  core-dumps in teardown — i.e. it is not Vulkan- or host-specific.
+  Note: on a **normal** (non-signal) master exit the workers do *not*
+  get a STOP and keep polling until their own watchdog/timeout.
 - **World-2 auto works for rwkv6qwen2** (was: profiler crash). Three
   fixes: `llama_model_n_flops` handles `LLM_ARCH_RWKV6QWEN2` and its
   `time_mix_*`/`channel_mix_*` tensor names; `device_mem_copy` skips
@@ -230,8 +262,16 @@ so keep a reference clone to consult instead of guessing:
 
 ## Known limitations
 
-- Tested on a single AMD Radeon RX 550 (RADV POLARIS12); multi-GPU and
-  multi-machine clusters are untested.
+- Tested on a single AMD Radeon RX 550 (RADV POLARIS12); multi-GPU
+  clusters are untested. Multi-machine is **validated** (manual `-lw`
+  only) host2 ↔ srv1: world-2 `-lw "16,8"` on real qwen2.5-0.5b
+  (16 layers host2-GPU + 8 layers srv1-CPU, heterogeneous) and world-3
+  `-lw "8,8,8"` (exercises the middle-rank `master_socket` path) —
+  greedy output byte-identical across world-1-GPU, world-1-CPU,
+  world-2 and world-3. `llama-server` world-2 over the network:
+  `/completion` + `/v1/chat/completions` OK, SIGINT master → worker
+  STOP OK. The auto-scheduler has **not** been run cross-machine
+  (profiling on srv1's 2 slow cores is impractical).
 - Vulkan device type is GPU (not GPU_FULL): no async compute/events,
   no pipeline parallel.
 - Host buffer type is shared across devices (legacy limitation).
