@@ -208,11 +208,21 @@ Everything harvested carries an `Inspired-by:` trailer in the commit and a
 
 | Fork | Their commit | What we took | Our fix |
 |---|---|---|---|
-| feiiiiii5 | `e722782f` | CMake build restore (quantize options, `params.n_draft`, ...) | adapted, `fork-fixes` commit 1 |
-| berkkarahan | `48c6a57f` | idea: KV-size estimates with `ggml_row_size` + recurrent dims | commit 2 |
-| berkkarahan | `0972754c` | idea: catch model-load exceptions instead of `std::terminate` | commit 3 |
-| berkkarahan | `aaee8b4d` | idea: `parse_special` in `/tokenize` | commit 4 |
+| feiiiiii5 | `e722782f` | CMake build restore (quantize options, `params.n_draft`, ...) | `1b269b1`, `2a58a7a` |
+| berkkarahan | `48c6a57f` | idea: KV-size estimates with `ggml_row_size` + recurrent dims | `5f4eafc`, `f2fa266` |
+| berkkarahan | `0972754c` | idea: catch model-load exceptions instead of `std::terminate` | `98bebd1` |
+| berkkarahan | `aaee8b4d` | idea: `parse_special` in `/tokenize` | `331df3a` |
 | mugenchakoshi | `ff9b7090` | idea: Halda read-terms (experiment, not enabled blindly) | TODO below |
+
+Notes from restoring the CMake build (all pre-existing, fixed on
+`fork-fixes`): `common/log.cpp` ships inside `libllama` (binaries linking
+only against llama failed on `gpt_log_*`), the CMake build pins
+`CMAKE_CXX_STANDARD 11` to match the Makefile (gcc >= 16 defaults to
+gnu++20, where `u8"..."` no longer converts to `std::string`), and
+`tests/test-arg-parser` was updated to the fork's argument surface
+(`--draft` is valid for SERVER; the duplicate `-r` on `--rank` is gone).
+The full CMake build (`cmake --build <dir>` — every target, including
+llava) now completes on a clean tree.
 
 ### Left for later
 
