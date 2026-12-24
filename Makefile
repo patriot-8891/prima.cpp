@@ -1192,6 +1192,10 @@ src/llama.o: \
 	src/llama-hparams.h \
 	src/llama-cparams.h \
 	src/llama-kv-cache.h \
+	src/llama-mmap.h \
+	src/llama-model.h \
+	src/llama-adapter.h \
+	src/llama-context.h \
 	src/llama-dist.h \
 	src/llama-dist-wire.h \
 	src/llama-vocab.h \

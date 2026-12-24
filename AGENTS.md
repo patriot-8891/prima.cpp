@@ -42,29 +42,47 @@ this is a personal fork; do **not** open PRs to upstream.
     `n_world` / `rank` / `n_worker` / `n_layer_window[32]` fields.
   - `src/llama-kv-cache.h` — `llama_kv_cell` + `llama_kv_cache` (ring buffer
     of KV cells, `k_l` / `v_l` per layer).
+  - `src/llama-mmap.h` — the platform file/mmap/mlock layer (`no_init`,
+    `llama_file`, `llama_mmap`, `llama_mlock` + the `llama_files` /
+    `llama_mmaps` / `llama_mlocks` aliases) and the POSIX/Win32 includes they
+    need. Header-only.
+  - `src/llama-model.h` — `enum e_model`, `llama_layer`,
+    `llama_control_vector`, `llama_model`. Header-only; `llama_lora_adapter`
+    is only forward-declared here.
+  - `src/llama-adapter.h` — `llama_lora_weight` + `llama_lora_adapter`
+    (includes `llama-model.h`, because their inline ctor/dtor touch
+    `model.lora_adapters`).
+  - `src/llama-context.h` — `struct llama_context`, including the ZeroMQ
+    members. Those are held by pointer, so the header only forward-declares
+    `zmq::context_t` / `zmq::socket_t` and `zmq.hpp` stays out of every TU
+    that includes it.
   - `src/llama-arch.{h,cpp}` — `llm_arch`, `llm_kv`, `llm_tensor`, `LLM_KV`,
     `LLM_TN`, `llm_arch_from_string` and the three name tables
     (`LLM_ARCH_NAMES`, `LLM_KV_NAMES`, `LLM_TENSOR_NAMES` — the last one is
-    ~1000 lines of static data). `format()` moved here as an `inline` helper
-    (`llama-vocab.cpp` still has its own private copy).
+    ~1000 lines of static data).
+  - `format()` lives in `src/llama-impl.h` (as upstream), so that the file and
+    model headers can use it without pulling in `llama-arch.h`; the private
+    duplicate in `llama-vocab.cpp` is gone.
   - `src/network-utils.{h,cpp}` — the fork's socket/device helpers.
 - The layer window is a **ring that starts at rank 1**: ranks are walked in the
   order `1, 2, …, n_world-1, 0`, so `-lw "16,8"` gives layers **0..7 to rank 1**
   and layers 8..23 (the tail, incl. the output layer) to the master rank 0.
   `tests/test-layer-window` pins this down.
-- Still in `src/llama.cpp` (~23.2k lines) is the **socket lifecycle** —
+- Still in `src/llama.cpp` (~22.1k lines) is the **socket lifecycle** —
   `llama_init_sockets`, `llama_gather_device_info`, `llama_send_device_info`,
   `llama_bcast_startup_args`, `llama_bcast_layer_setup`, `llama_rebuild_topo`,
   `llama_recv_layer_setup`, `llama_free_sockets`, `llama_update_context_with_rankworld`.
-  Moving it out requires exposing `struct llama_context` (and the other
-  internal types) in private headers first — see TODO.md, "Refactoring".
-- `struct llm_build_context` (~7k lines, one `build_*` method per architecture)
-  and `llm_load_tensors` (~1.8k lines, 51-case switch) are the remaining
+  `struct llama_context` is now exposed in `src/llama-context.h`, so this move
+  (Stage 1b) is unblocked; `zmq_addon.hpp` still has to stay in `llama.cpp`,
+  because the decode path and the public `llama_send/recv_*` API also use the
+  sockets, not only the lifecycle functions.
+- `struct llm_build_context` (~9k lines, one `build_*` method per architecture)
+  and `llm_load_tensors` (~2k lines, 51-case switch) are the remaining
   monoliths. Only 7 architectures are reachable from `llama_build_graph`
   (the rest die on a `GGML_ASSERT`), so ~80% of the builders is dead code.
   Plan: live builders → `src/models/{arch}.cpp`, dead ones →
   `src/models/unsupported.cpp` (off the critical path). A single
-  `make src/llama.o` costs ~56 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
+  `make src/llama.o` costs ~54 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
   the critical path of any parallel build; `src/llama-dist.cpp` costs ~2 s.
 
 ## Branches & workflow

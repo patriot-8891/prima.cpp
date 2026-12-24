@@ -93,8 +93,10 @@ intermixed with the fork's distributed code.
   the tested path).
 - [ ] **Stage 1b**: move the socket lifecycle (`llama_init_sockets`,
   `llama_gather/send_device_info`, `llama_bcast_*`, `llama_rebuild_topo`,
-  `llama_recv_layer_setup`, `llama_free_sockets`) into `llama-dist.cpp`
-  once `struct llama_context` is available in a header.
+  `llama_recv_layer_setup`, `llama_free_sockets`) into `llama-dist.cpp`.
+  Unblocked — `struct llama_context` is in `src/llama-context.h` now. Keep
+  `#include "zmq_addon.hpp"` in `src/llama.cpp`: the decode path and the
+  public `llama_send/recv_*` API use the sockets too.
 - [ ] **Stage 2.0**: private type headers — the enabler for 1b and 2.
   Following upstream's seams (`llama-hparams.h`, `llama-cparams.h`,
   `llama-batch.h`, `llama-kv-cache.h`, `llama-model.h`, `llama-context.h`,
@@ -115,14 +117,24 @@ intermixed with the fork's distributed code.
     new TU costs 2.1 s. Note: `llama.o` is still ~57 s — the removed parts
     were mostly static data, the remaining bulk is `llm_build_context`
     (Stage 2 is what actually shortens the critical path).
+  - [x] `src/llama-mmap.h` + `src/llama-model.h` + `src/llama-adapter.h` +
+    `src/llama-context.h` — the file/mmap/mlock layer, `e_model`,
+    `llama_layer`, `llama_control_vector`, `llama_model`, the LoRA structs and
+    `llama_context`, all verbatim. `format()` moved to `src/llama-impl.h`
+    (as upstream) and the duplicate in `llama-vocab.cpp` was dropped; the
+    POSIX/Win32 includes went to `llama-mmap.h`; `llama-context.h` only
+    forward-declares `zmq::context_t` / `zmq::socket_t` (members are pointers)
+    so `zmq.hpp` stays out of the future model TUs. `src/llama.cpp`
+    23237 → 22138. Validated as before (4 pre-existing warnings, test,
+    `world1` / `world2-local` / `server`); `llama.o` 56.8 → 54.5 s.
 
-  - [ ] `src/llama-model.h` — `LLM_KV` / `LLM_TN`, `llama_layer`,
-    `llama_control_vector`, `llama_model`, LoRA structs (needs `llama-vocab.h`
-    interplay; the biggest of the set).
-  - [ ] `src/llama-context.h` — `llama_context` (unblocks Stage 1b).
   - [ ] `src/llama-graph.h` — `llm_graph_context` / build-context helpers.
+  - [ ] `src/llama-model-loader.h` — `llama_model_loader` (needs the
+    declare-in-header / define-in-`.cpp` split, unlike the verbatim moves).
   Each header: verbatim move → `make -j24 GGML_VULKAN=1` →
   `tests/test-layer-window` → `scripts/smoke/{world1,world2-local,server}.sh`.
+  Stage 2.0 is done once `llama-graph.h` exists; what remains beyond it is
+  "declare + move bodies", not verbatim.
 
 - [ ] **Stage 2**: split `src/llama.cpp` along upstream's seams:
   `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of
