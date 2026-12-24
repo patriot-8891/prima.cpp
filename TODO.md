@@ -95,8 +95,15 @@ intermixed with the fork's distributed code.
   `llama_gather/send_device_info`, `llama_bcast_*`, `llama_rebuild_topo`,
   `llama_recv_layer_setup`, `llama_free_sockets`) into `llama-dist.cpp`
   once `struct llama_context` is available in a header.
-- [ ] **Stage 2.0**: private type headers (`llama-context.h`,
-  `llama-model.h`, `llama-batch.h`) — the enabler for 1b and 2.
+- [ ] **Stage 2.0**: private type headers — the enabler for 1b and 2.
+  Following upstream's seams (`llama-hparams.h`, `llama-cparams.h`,
+  `llama-batch.h`, `llama-kv-cache.h`, `llama-model.h`, `llama-context.h`,
+  `llama-graph.h`). Progress:
+  - [x] `src/llama-batch.h` — `llama_sbatch_seq` + `llama_sbatch` verbatim
+    (−338 lines from `src/llama.cpp`, now ~25.1k). Validated: Vulkan build
+    (same 4 pre-existing warnings, no new ones), `tests/test-layer-window`,
+    smoke `world1` / `world2-local` / `server` — greedy output unchanged.
+
 - [ ] **Stage 2**: split `src/llama.cpp` along upstream's seams:
   `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of
   the 7 supported architectures (definitions can move TU-by-TU without

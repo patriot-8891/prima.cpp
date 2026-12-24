@@ -34,6 +34,8 @@ this is a personal fork; do **not** open PRs to upstream.
     `llama_send/recv_tensors` (includes `zmq.hpp`). Implemented in
     `src/llama-dist.cpp`.
   - `src/llama-ubatch.h` — `struct llama_ubatch`.
+  - `src/llama-batch.h` — `struct llama_sbatch_seq` / `struct llama_sbatch`
+    (sequence-length-aware batch splitting), header-only.
   - `src/network-utils.{h,cpp}` — the fork's socket/device helpers.
 - The layer window is a **ring that starts at rank 1**: ranks are walked in the
   order `1, 2, …, n_world-1, 0`, so `-lw "16,8"` gives layers **0..7 to rank 1**
