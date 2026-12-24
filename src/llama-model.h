@@ -27,6 +27,7 @@
 //
 
 struct llama_lora_adapter;
+struct llama_model_loader;
 
 enum e_model {
     MODEL_UNKNOWN,
@@ -373,3 +374,87 @@ struct llama_model {
 // the graph-builder context needs a per-model node budget (defined in llama.cpp
 // for now, it moves with llama-model.cpp)
 size_t llama_model_max_nodes(const llama_model & model);
+
+//
+// model metadata names and the loading entry points (llama-model.cpp).
+// llama.cpp still calls a few of them from llama_quantize and
+// llama_model_n_flops, so they are no longer static
+//
+
+int                       llama_get_device_count(const llama_model & model);
+ggml_backend_buffer_type_t llama_default_buffer_type_cpu(const llama_model & model, bool host_buffer);
+ggml_backend_buffer_type_t llama_default_buffer_type_offload(const llama_model & model, int device);
+
+const char * llama_model_arch_name(llm_arch arch);
+std::string  llama_model_ftype_name(llama_ftype ftype);
+const char * llama_model_type_name(e_model type);
+
+void llm_load_arch(llama_model_loader & ml, llama_model & model);
+void llm_load_hparams(llama_model_loader & ml, llama_model & model);
+
+// per-architecture tensor loaders, shared with llama_model_n_flops
+using llama_ctx_map = std::map<ggml_backend_buffer_type_t, ggml_context *>;
+
+void llm_load_llama_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool               * use_mmap_buffer,
+        bool                 set_needed);
+
+void llm_load_rwkv6qwen2_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_qwen_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_qwen2_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_qwen2moe_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_qwen3_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_qwen3moe_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);

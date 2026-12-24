@@ -10,6 +10,9 @@
 // bump if necessary
 #define LLAMA_MAX_LAYERS  512
 
+// bump if necessary
+#define LLAMA_MAX_EXPERTS 160  // DeepSeekV2
+
 // used by llama_hparams::operator!=
 inline bool is_float_close(float a, float b, float abs_tol) {
     // Check for non-negative tolerance

@@ -962,6 +962,7 @@ OBJ_LLAMA = \
 	src/llama-arch.o \
 	src/llama-dist.o \
 	src/llama-graph.o \
+	src/llama-model.o \
 	src/llama-vocab.o \
 	src/llama-grammar.o \
 	src/llama-sampling.o \
@@ -1193,6 +1194,21 @@ src/llama-dist.o: \
 	include/zmq_addon.hpp \
 	ggml/include/ggml.h \
 	common/profiler.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+src/llama-model.o: \
+	src/llama-model.cpp \
+	src/llama-model-loader.h \
+	src/llama-model.h \
+	src/llama-arch.h \
+	src/llama-batch.h \
+	src/llama-hparams.h \
+	src/llama-mmap.h \
+	src/llama-vocab.h \
+	src/llama-impl.h \
+	include/llama.h \
+	ggml/include/ggml.h \
+	ggml/include/ggml-backend.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # the model builders only need the graph layer + the headers it pulls in

@@ -18,6 +18,8 @@ add_library(llama
             llama-arch.h
             llama-graph.cpp
             llama-graph.h
+            llama-model.cpp
+            llama-model-loader.h
             models/llama.cpp
             models/qwen.cpp
             models/qwen2.cpp
