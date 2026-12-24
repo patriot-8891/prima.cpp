@@ -103,6 +103,19 @@ intermixed with the fork's distributed code.
     (−338 lines from `src/llama.cpp`, now ~25.1k). Validated: Vulkan build
     (same 4 pre-existing warnings, no new ones), `tests/test-layer-window`,
     smoke `world1` / `world2-local` / `server` — greedy output unchanged.
+  - [x] `src/llama-hparams.h` — `llama_hparams` + `LLAMA_MAX_LAYERS` +
+    `is_float_close`; `src/llama-cparams.h` — `llama_cparams` (fork fields
+    `n_world`/`rank`/`n_worker`/`n_layer_window[32]` included).
+    `src/llama.cpp` 25095 → 24827.
+  - [x] `src/llama-kv-cache.h` — `llama_kv_cell` + `llama_kv_cache`.
+    `src/llama.cpp` 24827 → 24760.
+  - [ ] `src/llama-model.h` — `LLM_KV` / `LLM_TN`, `llama_layer`,
+    `llama_control_vector`, `llama_model`, LoRA structs (needs `llama-vocab.h`
+    interplay; the biggest of the set).
+  - [ ] `src/llama-context.h` — `llama_context` (unblocks Stage 1b).
+  - [ ] `src/llama-graph.h` — `llm_graph_context` / build-context helpers.
+  Each header: verbatim move → `make -j24 GGML_VULKAN=1` →
+  `tests/test-layer-window` → `scripts/smoke/{world1,world2-local,server}.sh`.
 
 - [ ] **Stage 2**: split `src/llama.cpp` along upstream's seams:
   `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of

@@ -1181,6 +1181,7 @@ src/llama.o: \
 	src/llama-batch.h \
 	src/llama-hparams.h \
 	src/llama-cparams.h \
+	src/llama-kv-cache.h \
 	src/llama-dist.h \
 	src/llama-dist-wire.h \
 	src/llama-vocab.h \
