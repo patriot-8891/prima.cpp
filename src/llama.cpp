@@ -1409,49 +1409,85 @@ void llama_model_compute_buf_size(
     }
 }
 
+// Per-layer KV-cache sizes, mirroring llama_kv_cache_init()
+// (src/llama-context.cpp): layer i stores (n_embd_k_gqa(i) + n_embd_k_s())
+// key and (n_embd_v_gqa(i) + n_embd_v_s()) value elements per cache cell,
+// and a 1-D tensor of ne elements takes ggml_row_size(type, ne) bytes —
+// ggml_type_size() is the whole quant *block* size, not per element
+// (using it overestimated q8_0 caches by ~17x and gave recurrent models,
+// whose per-layer attention dims are zero, a 0-byte estimate).
+static void llama_kv_cache_layer_sizes(
+             const struct llama_hparams & hparams,
+                   ggml_type              type_k,
+                   ggml_type              type_v,
+                   int64_t                n_kv,
+                   uint64_t             * nb_k,
+                   uint64_t             * nb_v) {
+    const int64_t n_embd_k_s = hparams.n_embd_k_s();
+    const int64_t n_embd_v_s = hparams.n_embd_v_s();
+    for (int il = 0; il < (int) hparams.n_layer; il++) {
+        const int64_t ne_k = ((int64_t) hparams.n_embd_k_gqa(il) + n_embd_k_s) * n_kv;
+        const int64_t ne_v = ((int64_t) hparams.n_embd_v_gqa(il) + n_embd_v_s) * n_kv;
+        *nb_k += ggml_row_size(type_k, ne_k);
+        *nb_v += ggml_row_size(type_v, ne_v);
+    }
+}
+
 void llama_total_kv_size(
-                            uint64_t * cpu_cache, 
-                            uint64_t * gpu_cache, 
-            const struct llama_model * model, 
-   const struct llama_context_params   cparams, 
+                            uint64_t * cpu_cache,
+                            uint64_t * gpu_cache,
+            const struct llama_model * model,
+   const struct llama_context_params   cparams,
                                 bool   use_gpu) {
-    const llama_hparams hparams = model->hparams;
-    uint64_t nb_k = static_cast<uint64_t>(hparams.n_embd_k_gqa()) * cparams.n_ctx * ggml_type_size(cparams.type_k);
-    uint64_t nb_v = static_cast<uint64_t>(hparams.n_embd_v_gqa()) * cparams.n_ctx * ggml_type_size(cparams.type_v);
+    const llama_hparams & hparams = model->hparams;
+    const bool recurrent = llama_model_is_recurrent(model);
+    // recurrent models keep a fixed number of cells per sequence and hold
+    // the states in f32 (see llama_kv_cache_init() in llama-context.cpp)
+    const ggml_type type_k = recurrent ? GGML_TYPE_F32 : cparams.type_k;
+    const ggml_type type_v = recurrent ? GGML_TYPE_F32 : cparams.type_v;
+    const int64_t n_kv = recurrent ? std::max(1u, cparams.n_seq_max) : cparams.n_ctx;
+
+    uint64_t nb_k = 0, nb_v = 0;
+    llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
+    const uint64_t nb = nb_k + nb_v;
+
     if (use_gpu) {
         int n_gpu_layers = std::min(cparams.n_gpu_layers, hparams.n_layer);
-        *gpu_cache = (nb_k + nb_v) * n_gpu_layers;
-        *cpu_cache = (nb_k + nb_v) * (llama_model_n_layers(model) - n_gpu_layers);
+        *gpu_cache = nb * n_gpu_layers;
+        *cpu_cache = nb * (llama_model_n_layers(model) - n_gpu_layers);
     } else {
         *gpu_cache = 0;
-        *cpu_cache = (nb_k + nb_v) * llama_model_n_layers(model);
+        *cpu_cache = nb * llama_model_n_layers(model);
     }
 }
 
 void llama_kv_size(
-                             int64_t * cpu_cache, 
-                             int64_t * gpu_cache, 
-            const struct llama_model * model, 
-   const struct llama_context_params   cparams, 
+                             int64_t * cpu_cache,
+                             int64_t * gpu_cache,
+            const struct llama_model * model,
+   const struct llama_context_params   cparams,
                                 bool   use_gpu) {
-    const llama_hparams hparams = model->hparams;
-    const int64_t n_layer      = llama_model_n_layers(model);
-    const int64_t n_ctx        = cparams.n_ctx;
-    const int64_t n_history    = cparams.n_predict;
-    const int64_t n_pad        = cparams.flash_attn ? 256u : 32u;
-    const int64_t n_kv         = std::min(n_ctx, std::max(n_pad, GGML_PAD(n_history, n_pad)));
-    const int64_t n_embd_k_gqa = static_cast<int64_t>(hparams.n_embd_k_gqa());
-    const int64_t n_embd_v_gqa = static_cast<int64_t>(hparams.n_embd_v_gqa());
+    const llama_hparams & hparams = model->hparams;
+    const int64_t n_layer     = llama_model_n_layers(model);
+    const int64_t n_ctx       = cparams.n_ctx;
+    const int64_t n_history   = cparams.n_predict;
+    const int64_t n_pad       = cparams.flash_attn ? 256u : 32u;
+    const int64_t n_kv        = std::min(n_ctx, std::max(n_pad, GGML_PAD(n_history, n_pad)));
+    const bool recurrent      = llama_model_is_recurrent(model);
+    const ggml_type type_k    = recurrent ? GGML_TYPE_F32 : cparams.type_k;
+    const ggml_type type_v    = recurrent ? GGML_TYPE_F32 : cparams.type_v;
 
-    const int64_t nb_k = n_embd_k_gqa * n_kv * ggml_type_size(cparams.type_k);
-    const int64_t nb_v = n_embd_v_gqa * n_kv * ggml_type_size(cparams.type_v);
+    uint64_t nb_k = 0, nb_v = 0;
+    llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
+    const int64_t nb = nb_k + nb_v;
+
     if (use_gpu) {
         const int64_t n_gpu_layers = std::min(n_layer, static_cast<int64_t>(cparams.n_gpu_layers));
-        *gpu_cache = (nb_k + nb_v) * n_gpu_layers;
-        *cpu_cache = (nb_k + nb_v) * (n_layer - n_gpu_layers);
+        *gpu_cache = nb * n_gpu_layers;
+        *cpu_cache = nb * (n_layer - n_gpu_layers);
     } else {
         *gpu_cache = 0;
-        *cpu_cache = (nb_k + nb_v) * n_layer;
+        *cpu_cache = nb * n_layer;
     }
 }
 
