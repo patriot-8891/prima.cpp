@@ -418,6 +418,19 @@ curl -X POST http://localhost:8080/v1/cancel \
 ## ❤️ Acknowledgment
 This project builds upon the incredible work from the open-source community, especially [ggml, gguf](https://github.com/ggml-org/ggml), and [llama.cpp](https://github.com/ggml-org/llama.cpp). We gratefully acknowledge their contributions.
 
+### Fork credits
+The following sibling forks of [OpenCPIL/prima.cpp](https://github.com/OpenCPIL/prima.cpp) contained fixes and ideas we harvested onto the `research` branch (each carried as an `Inspired-by:` commit trailer):
+
+| Fork | Contribution | Reference |
+|---|---|---|
+| [feiiiiii5](https://github.com/feiiiiii5/prima.cpp) | CMake build restore: dead quantize options, `params.n_draft` renames, build-info generation, C-compatibility of `llama.h` | [`e722782f`](https://github.com/feiiiiii5/prima.cpp/commit/e722782f) |
+| [berkkarahan](https://github.com/berkkarahan/prima.cpp) | Idea: correct KV-cache size estimates (row size + recurrent state dims) | [`48c6a57f`](https://github.com/berkkarahan/prima.cpp/commit/48c6a57f) |
+| [berkkarahan](https://github.com/berkkarahan/prima.cpp) | Idea: report model-load failures instead of `std::terminate()` | [`0972754c`](https://github.com/berkkarahan/prima.cpp/commit/0972754c) |
+| [berkkarahan](https://github.com/berkkarahan/prima.cpp) | Idea: `parse_special` option in the server `/tokenize` endpoint | [`aaee8b4d`](https://github.com/berkkarahan/prima.cpp/commit/aaee8b4d) |
+| [mugenchakoshi](https://github.com/mugenchakoshi/prima.cpp) | Idea: enable the RAM/VRAM read terms of the Halda latency model (experiment, tracked in TODO.md) | [`ff9b7090`](https://github.com/mugenchakoshi/prima.cpp/commit/ff9b7090) |
+
+The other 21 forks are plain upstream mirrors; see TODO.md for the full survey and for the ideas deliberately left out.
+
 ## 📚 Cite Us
 If you find this work helpful, please do not hesitate to cite us and send a star! 🤩
 

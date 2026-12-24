@@ -400,6 +400,10 @@ so keep a reference clone to consult instead of guessing:
 ## Conventions
 
 - Commit style: short imperative subject, optional body; logical commits.
+- When a fix or idea is harvested from a sibling fork of OpenCPIL/prima.cpp,
+  carry an `Inspired-by:` trailer with the fork's commit URL, and keep the
+  "Fork credits" table in README.md + the fork-survey section in TODO.md in
+  sync with what was taken / left out.
 - New work on `<topic>` branches forked from `research`; merge into
   `research` after validation.
 - No PRs to upstream; Containerfiles live outside the repo (not versioned).
