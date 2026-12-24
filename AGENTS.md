@@ -22,6 +22,29 @@ pipelining across devices). This fork adds, on top of upstream:
 Upstream: https://github.com/OpenCPIL/prima.cpp —
 this is a personal fork; do **not** open PRs to upstream.
 
+## Code layout
+
+- Part of the fork's distributed code now lives outside `src/llama.cpp`
+  (branch `refactor-split`): `src/llama-dist.{h,cpp}` holds the
+  layer-window mapping (`this_layer_is_mine`, `map_layer_to_local_id`,
+  `map_layer_to_subgf_id`) and the ZMQ wire protocol (`struct sync_meta`,
+  `struct input_tensors`, `llama_send_meta`, `llama_recv_meta`,
+  `llama_send_tensors`, `llama_recv_tensors`, `topohelper_to_messages`);
+  `struct llama_ubatch` moved to `src/llama-ubatch.h`.
+- Still in `src/llama.cpp` (~21.6k–22.1k lines) is the **socket
+  lifecycle** — `llama_init_sockets`, `llama_gather_device_info`,
+  `llama_send_device_info`, `llama_bcast_startup_args`,
+  `llama_bcast_layer_setup`, `llama_rebuild_topo`, `llama_recv_layer_setup`,
+  `llama_free_sockets`, `llama_update_context_with_rankworld`. Moving it
+  out requires exposing `struct llama_context` (and the other internal
+  types) in private headers first — see TODO.md, "Refactoring".
+- `src/llama.cpp` is still ~25.4k lines: the model builders
+  (`struct llm_build_context`, ~7k lines, one method per architecture)
+  and `llm_load_tensors` (~1.8k lines, 51-case switch) are the main
+  remaining monoliths. A single `make src/llama.o` costs ~58 s on host2
+  (vs ~17 s for `ggml.c`), i.e. it is the critical path of any parallel
+  build.
+
 ## Branches & workflow
 
 - `main` — read-only mirror of upstream; never commit to it
@@ -157,6 +180,21 @@ so keep a reference clone to consult instead of guessing:
   **compare against upstream source**, don't guess from memory.
 
 ## Gotchas (learned the hard way)
+
+- Syncing a second build tree (e.g. `portable-build/`) must copy **sources
+  only** (`rsync -a --exclude='*.o' --exclude='*.d' src/ …`): objects
+  copied out of the Vulkan tree link against `ggml_backend_vk_*` and the
+  CPU-only link fails with `undefined reference`. Likewise, after running
+  a plain `make` in the Vulkan tree, delete the objects it rebuilt
+  (`rm -f src/*.o`) before `make GGML_VULKAN=1` — make compares
+  timestamps, not flags.
+- Launching a remote worker over ssh does not release the channel even
+  with `ssh -n host 'setsid cmd </dev/null >log 2>&1 &'`: the local `ssh`
+  keeps running after the output. Bound it (`timeout 8 ssh …`) or kill the
+  local ssh once the worker is confirmed (`ssh -n host 'pgrep -x llama-cli'`);
+  the remote worker survives. Never `pkill -f 'llama-cli -m …'` over ssh —
+  the pattern matches the ssh command line itself and kills the session
+  (use `pkill -x llama-cli` or exact PIDs).
 
 - `gpu_props` (common/profiler.h) is serialized **manually** in
   profiler.cpp `serialize()`/`deserialize()`: when adding a field, update

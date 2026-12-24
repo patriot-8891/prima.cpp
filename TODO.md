@@ -56,6 +56,49 @@ context/conventions live in `AGENTS.md`; user-facing fork summary in
 - [ ] Vulkan on **Intel iGPU** (ANV/hasvk, srv1) — untested; the portable
   srv1 build is CPU-only (no `vulkan-headers` on that box).
 
+## Refactoring (branch `refactor-split`, from `research`)
+
+Motivation: `src/llama.cpp` is 25.4k lines and is the critical path of a
+parallel build (one TU: ~58 s; `ggml.c`: ~17 s), and all architectures are
+intermixed with the fork's distributed code.
+
+- [x] **Stage 1a — `src/llama-dist.{h,cpp}`**: layer-window mapping
+  (`this_layer_is_mine`, `map_layer_to_local_id`, `map_layer_to_subgf_id`),
+  `topohelper_to_messages`, `struct sync_meta` / `struct input_tensors` and
+  the ZMQ send/recv of meta + tensors moved out of `src/llama.cpp`
+  (−351 lines, logic byte-identical); `struct llama_ubatch` →
+  `src/llama-ubatch.h`. Validated: Vulkan build (no new warnings), world-1
+  GPU, world-2 localhost (`-lw "16,8"`, GPU+CPU), cross-machine world-2
+  (host2 GPU ↔ srv1 CPU) and world-3 (`-lw "8,8,8"`), `llama-server`
+  world-2 `/health` + `/completion` + `/v1/chat/completions` — greedy
+  output still `The capital of France is Paris. It is the largest city in`;
+  `PORTABLE=1` still emits 0 AVX instructions.
+- [ ] **Stage 1b**: move the socket lifecycle (`llama_init_sockets`,
+  `llama_gather/send_device_info`, `llama_bcast_*`, `llama_rebuild_topo`,
+  `llama_recv_layer_setup`, `llama_free_sockets`) into `llama-dist.cpp`
+  once `struct llama_context` is available in a header.
+- [ ] **Stage 2.0**: private type headers (`llama-context.h`,
+  `llama-model.h`, `llama-batch.h`) — the enabler for 1b and 2.
+- [ ] **Stage 2**: split `src/llama.cpp` along upstream's seams:
+  `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of
+  the 7 supported architectures (definitions can move TU-by-TU without
+  changing the class), plus `llama-model.cpp` (loader + `llm_load_tensors`),
+  `llama-graph.cpp`, `llama-context.cpp` (decode/set_inputs/graph_compute),
+  `llama-quant.cpp`, `llama-arch.cpp`. Target: `src/llama.o` 58 s → ~15 s.
+  Optional: drop the ~35 dead builders (assert in `llama_build_graph` only
+  allows LLAMA/QWEN/QWEN2/QWEN2MOE/QWEN3/QWEN3MOE/RWKV6QWEN2).
+- [ ] **Stage 3**: split `ggml/src/ggml.c` (core vs ops vs per-family
+  kernels) and add per-ISA TUs + runtime CPUID dispatch — this is also what
+  makes the AVX2 FMA GLA item above implementable and turns `PORTABLE=1`
+  into "SSE4.2 baseline + runtime AVX2".
+- [ ] **Stage 4**: Makefile hygiene — the fork's Makefile lists objects and
+  dependencies by hand; add `-MMD -MP` + `-include $(OBJ:.o=.d)` (or
+  pattern rules) so new TUs are picked up automatically; decide whether the
+  stale CMake path is maintained (it does not build `src/network-utils.cpp`
+  or link `libzmq` today).
+- [ ] Do not mix this branch with the STOP/segfault fixes above; merge to
+  `research` only after the smoke set in AGENTS.md passes.
+
 ## Done (validated / fixed)
 
 - [x] `examples/server/server.cpp` worker loop: exit after 600
