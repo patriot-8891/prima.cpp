@@ -431,6 +431,8 @@ Notice that each `probs` is an array of length `n_probs`.
 
     `add_special`: (Optional) Boolean indicating if special tokens, i.e. `BOS`, should be inserted.  Default: `false`
 
+    `parse_special`: (Optional) Boolean indicating if literal special-token strings in the text (e.g. `<|im_start|>`) should be parsed into their token IDs. Default: `true`
+
     `with_pieces`: (Optional) Boolean indicating whether to return token pieces along with IDs.  Default: `false`
 
 **Response:**
