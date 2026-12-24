@@ -3,6 +3,7 @@
 #include "llama-impl.h"
 #include "llama-ubatch.h"
 #include "llama-dist.h"
+#include "llama-dist-wire.h"
 #include "llama-vocab.h"
 #include "llama-sampling.h"
 

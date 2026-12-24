@@ -24,26 +24,35 @@ this is a personal fork; do **not** open PRs to upstream.
 
 ## Code layout
 
-- Part of the fork's distributed code now lives outside `src/llama.cpp`
-  (branch `refactor-split`): `src/llama-dist.{h,cpp}` holds the
-  layer-window mapping (`this_layer_is_mine`, `map_layer_to_local_id`,
-  `map_layer_to_subgf_id`) and the ZMQ wire protocol (`struct sync_meta`,
-  `struct input_tensors`, `llama_send_meta`, `llama_recv_meta`,
-  `llama_send_tensors`, `llama_recv_tensors`, `topohelper_to_messages`);
-  `struct llama_ubatch` moved to `src/llama-ubatch.h`.
-- Still in `src/llama.cpp` (~21.6k–22.1k lines) is the **socket
-  lifecycle** — `llama_init_sockets`, `llama_gather_device_info`,
-  `llama_send_device_info`, `llama_bcast_startup_args`,
-  `llama_bcast_layer_setup`, `llama_rebuild_topo`, `llama_recv_layer_setup`,
-  `llama_free_sockets`, `llama_update_context_with_rankworld`. Moving it
-  out requires exposing `struct llama_context` (and the other internal
-  types) in private headers first — see TODO.md, "Refactoring".
-- `src/llama.cpp` is still ~25.4k lines: the model builders
-  (`struct llm_build_context`, ~7k lines, one method per architecture)
-  and `llm_load_tensors` (~1.8k lines, 51-case switch) are the main
-  remaining monoliths. A single `make src/llama.o` costs ~58 s on host2
-  (vs ~17 s for `ggml.c`), i.e. it is the critical path of any parallel
-  build.
+- Distributed code lives outside `src/llama.cpp` (branch `refactor-split`):
+  - `src/llama-dist.{h,cpp}` — layer-window mapping only (`this_layer_is_mine`,
+    `map_layer_to_local_id`, `map_layer_to_subgf_id`). `llama-dist.h` pulls in
+    nothing but `llama.h` + `<cstdint>`, so any future `src/models/*.cpp` TU
+    can use it without touching ZeroMQ.
+  - `src/llama-dist-wire.h` — the wire protocol: `struct sync_meta`,
+    `struct input_tensors`, `topohelper_to_messages`, `llama_send/recv_meta`,
+    `llama_send/recv_tensors` (includes `zmq.hpp`). Implemented in
+    `src/llama-dist.cpp`.
+  - `src/llama-ubatch.h` — `struct llama_ubatch`.
+  - `src/network-utils.{h,cpp}` — the fork's socket/device helpers.
+- The layer window is a **ring that starts at rank 1**: ranks are walked in the
+  order `1, 2, …, n_world-1, 0`, so `-lw "16,8"` gives layers **0..7 to rank 1**
+  and layers 8..23 (the tail, incl. the output layer) to the master rank 0.
+  `tests/test-layer-window` pins this down.
+- Still in `src/llama.cpp` (~25.4k lines) is the **socket lifecycle** —
+  `llama_init_sockets`, `llama_gather_device_info`, `llama_send_device_info`,
+  `llama_bcast_startup_args`, `llama_bcast_layer_setup`, `llama_rebuild_topo`,
+  `llama_recv_layer_setup`, `llama_free_sockets`, `llama_update_context_with_rankworld`.
+  Moving it out requires exposing `struct llama_context` (and the other
+  internal types) in private headers first — see TODO.md, "Refactoring".
+- `struct llm_build_context` (~7k lines, one `build_*` method per architecture)
+  and `llm_load_tensors` (~1.8k lines, 51-case switch) are the remaining
+  monoliths. Only 7 architectures are reachable from `llama_build_graph`
+  (the rest die on a `GGML_ASSERT`), so ~80% of the builders is dead code.
+  Plan: live builders → `src/models/{arch}.cpp`, dead ones →
+  `src/models/unsupported.cpp` (off the critical path). A single
+  `make src/llama.o` costs ~56 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
+  the critical path of any parallel build; `src/llama-dist.cpp` costs ~2 s.
 
 ## Branches & workflow
 
@@ -90,7 +99,27 @@ this is a personal fork; do **not** open PRs to upstream.
   Verified: portable `llama-cli` has 0 AVX instructions, native has ~28k.
 - **IMPORTANT:** toggling `GGML_VULKAN` requires `make clean` first —
   stale objects cause link errors (`undefined reference to ggml_backend_vk_*`).
+- **CMake is not the tested path.** The fork's `src/CMakeLists.txt` was broken
+  (a duplicated, dangling file list after the closing paren of `add_library`),
+  which made `cmake` fail at configure time; it also lacked
+  `network-utils.cpp` and never linked ZeroMQ. All three are fixed:
+  `cmake -B build-cmake && cmake --build build-cmake --target llama` produces
+  `libllama.so` with `llama_init_sockets` / `llama_send_meta` and a real
+  `libzmq.so.5` dependency (found via pkg-config). But **no `--world > 1`
+  run has ever been validated through CMake**, and `GGML_VULKAN=ON` there is
+  untested — use the Makefile for anything distributed.
 - Binaries: `llama-cli`, `llama-server`, `profile-tool`.
+
+## Validation before committing
+
+1. `make -j$(nproc) GGML_VULKAN=1` (and a CPU-only pass) — 0 new warnings.
+2. `make -j$(nproc) GGML_VULKAN=1 tests/test-layer-window && ./tests/test-layer-window`
+   — pure mapping logic, no model/GPU needed, fails in seconds.
+3. `./scripts/smoke/all.sh` — world 1, world 2 localhost (`-lw 16,8`),
+   `llama-server` world 2. With a second machine reachable over ssh:
+   `SRV1_SSH=root@172.16.29.5 ./scripts/smoke/all.sh` adds world-2/world-3
+   cross-machine runs. See `scripts/smoke/README.md` for the env vars and for
+   the fixed greedy prompt the scripts assert on.
 
 ## Test machines
 
@@ -180,6 +209,13 @@ so keep a reference clone to consult instead of guessing:
   **compare against upstream source**, don't guess from memory.
 
 ## Gotchas (learned the hard way)
+
+- **`include/llama.h` includes `common/profiler.h`** (and `profiler.h`
+  includes `llama.h` back) — the public API is not self-contained: any TU
+  that includes `llama.h` needs `-Icommon`, and `libllama` cannot be shipped
+  without `common/` headers. This is fork-only (upstream `llama.h` has no
+  such include) and it is what forced `../common` into
+  `src/CMakeLists.txt`. See TODO.md "Public header leak".
 
 - Syncing a second build tree (e.g. `portable-build/`) must copy **sources
   only** (`rsync -a --exclude='*.o' --exclude='*.d' src/ …`): objects
@@ -310,8 +346,9 @@ so keep a reference clone to consult instead of guessing:
 - New work on `<topic>` branches forked from `research`; merge into
   `research` after validation.
 - No PRs to upstream; Containerfiles live outside the repo (not versioned).
-- Before committing: build both CPU-only and Vulkan, and run
-  world 1, world 2 auto, manual `-lw`, and a server smoke test.
+- Before committing: build both CPU-only and Vulkan, and run the validation
+  checklist above (`tests/test-layer-window` + `scripts/smoke/all.sh`);
+  world-2 auto-scheduling additionally by hand when the scheduler changed.
 
 ## Known limitations
 

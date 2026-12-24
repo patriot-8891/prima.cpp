@@ -73,6 +73,24 @@ intermixed with the fork's distributed code.
   world-2 `/health` + `/completion` + `/v1/chat/completions` — greedy
   output still `The capital of France is Paris. It is the largest city in`;
   `PORTABLE=1` still emits 0 AVX instructions.
+- [x] **Stage 1a.1 — split the header, add fast checks**:
+  `src/llama-dist.h` now declares **only** the layer-window mapping (no
+  ZeroMQ, no `ggml.h`), the protocol (`sync_meta`, `input_tensors`,
+  `llama_send/recv_*`, `topohelper_to_messages`) moved to
+  `src/llama-dist-wire.h`, so future model TUs can include the mapping
+  without dragging `zmq.hpp` in. New `tests/test-layer-window` (world 1/2/3,
+  asymmetric `-lw "4,12,8"`, second window cycle, empty window, cross-rank
+  `-1` cases; it also documents that the window is a ring walked from
+  rank 1). Smoke set committed under `scripts/smoke/`
+  (`world1/world2-local/world2-cross/world3-cross/server/all` + README).
+  `src/CMakeLists.txt` was broken in the fork (dangling duplicated file
+  list after `add_library`) — fixed, `network-utils.cpp` added, `libzmq`
+  found via pkg-config and linked, `common/` added to the include path
+  (needed because the public `include/llama.h` includes `profiler.h`);
+  `cmake --build --target llama` now produces `libllama.so` with
+  `llama_init_sockets` / `llama_send_meta` and a `libzmq.so.5` dependency —
+  still **no end-to-end distributed run through CMake** (Makefile remains
+  the tested path).
 - [ ] **Stage 1b**: move the socket lifecycle (`llama_init_sockets`,
   `llama_gather/send_device_info`, `llama_bcast_*`, `llama_rebuild_topo`,
   `llama_recv_layer_setup`, `llama_free_sockets`) into `llama-dist.cpp`
@@ -93,9 +111,15 @@ intermixed with the fork's distributed code.
   into "SSE4.2 baseline + runtime AVX2".
 - [ ] **Stage 4**: Makefile hygiene — the fork's Makefile lists objects and
   dependencies by hand; add `-MMD -MP` + `-include $(OBJ:.o=.d)` (or
-  pattern rules) so new TUs are picked up automatically; decide whether the
-  stale CMake path is maintained (it does not build `src/network-utils.cpp`
-  or link `libzmq` today).
+  pattern rules) so new TUs are picked up automatically; CMake now builds
+  `libllama` with ZeroMQ (Stage 1a.1) but is still untested for
+  `GGML_VULKAN=ON` and for end-to-end distributed runs — decide whether to
+  maintain it or to delete the `src/CMakeLists.txt` claim of support.
+- [ ] **Public header leak**: `include/llama.h` does `#include "profiler.h"`
+  (a `common/` header, which itself includes `llama.h`) — every consumer of
+  `libllama` needs `common/` on the include path, and it forced a CMake
+  workaround in Stage 1a.1. Fix by moving `gpu_props` out of the public API
+  (upstream keeps `llama.h` self-contained) — belongs to Stage 2.0.
 - [ ] Do not mix this branch with the STOP/segfault fixes above; merge to
   `research` only after the smoke set in AGENTS.md passes.
 

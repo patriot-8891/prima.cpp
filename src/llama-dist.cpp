@@ -1,4 +1,5 @@
 #include "llama-dist.h"
+#include "llama-dist-wire.h"
 
 #include "llama-impl.h"
 

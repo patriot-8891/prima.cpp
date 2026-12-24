@@ -59,6 +59,7 @@ TEST_TARGETS = \
 	tests/test-grammar-integration \
 	tests/test-grammar-parser \
 	tests/test-json-schema-to-grammar \
+	tests/test-layer-window \
 	tests/test-llama-grammar \
 	tests/test-log \
 	tests/test-model-load-cancel \
@@ -1163,6 +1164,7 @@ src/network-utils.o: \
 src/llama-dist.o: \
 	src/llama-dist.cpp \
 	src/llama-dist.h \
+	src/llama-dist-wire.h \
 	src/llama-ubatch.h \
 	src/llama-impl.h \
 	include/llama.h \
@@ -1177,6 +1179,7 @@ src/llama.o: \
 	src/llama-impl.h \
 	src/llama-ubatch.h \
 	src/llama-dist.h \
+	src/llama-dist-wire.h \
 	src/llama-vocab.h \
 	src/llama-grammar.h \
 	src/llama-sampling.h \
@@ -1602,6 +1605,12 @@ common/build-info.o: common/build-info.cpp
 tests: $(TEST_TARGETS)
 
 tests/test-arg-parser: tests/test-arg-parser.cpp \
+	$(OBJ_ALL)
+	$(CXX) $(CXXFLAGS) -c $< -o $(call GET_OBJ_FILE, $<)
+	$(CXX) $(CXXFLAGS) $(filter-out %.h $<,$^) $(call GET_OBJ_FILE, $<) -o $@ $(LDFLAGS)
+
+tests/test-layer-window: tests/test-layer-window.cpp \
+	src/llama-dist.h \
 	$(OBJ_ALL)
 	$(CXX) $(CXXFLAGS) -c $< -o $(call GET_OBJ_FILE, $<)
 	$(CXX) $(CXXFLAGS) $(filter-out %.h $<,$^) $(call GET_OBJ_FILE, $<) -o $@ $(LDFLAGS)
