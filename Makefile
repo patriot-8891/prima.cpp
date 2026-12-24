@@ -958,6 +958,7 @@ OBJ_GGML += \
 
 OBJ_LLAMA = \
 	src/llama.o \
+	src/llama-dist.o \
 	src/llama-vocab.o \
 	src/llama-grammar.o \
 	src/llama-sampling.o \
@@ -1159,9 +1160,23 @@ src/network-utils.o: \
 	src/network-utils.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+src/llama-dist.o: \
+	src/llama-dist.cpp \
+	src/llama-dist.h \
+	src/llama-ubatch.h \
+	src/llama-impl.h \
+	include/llama.h \
+	include/zmq.hpp \
+	include/zmq_addon.hpp \
+	ggml/include/ggml.h \
+	common/profiler.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 src/llama.o: \
 	src/llama.cpp \
 	src/llama-impl.h \
+	src/llama-ubatch.h \
+	src/llama-dist.h \
 	src/llama-vocab.h \
 	src/llama-grammar.h \
 	src/llama-sampling.h \
