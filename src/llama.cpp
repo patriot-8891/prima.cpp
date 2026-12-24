@@ -1472,10 +1472,13 @@ void llama_kv_size(
     const int64_t n_ctx       = cparams.n_ctx;
     const int64_t n_history   = cparams.n_predict;
     const int64_t n_pad       = cparams.flash_attn ? 256u : 32u;
-    const int64_t n_kv        = std::min(n_ctx, std::max(n_pad, GGML_PAD(n_history, n_pad)));
     const bool recurrent      = llama_model_is_recurrent(model);
     const ggml_type type_k    = recurrent ? GGML_TYPE_F32 : cparams.type_k;
     const ggml_type type_v    = recurrent ? GGML_TYPE_F32 : cparams.type_v;
+    // recurrent models keep a fixed number of cells per sequence
+    // (llama_kv_cache_init() in llama-context.cpp)
+    const int64_t n_kv        = recurrent ? std::max(1u, cparams.n_seq_max)
+                                          : std::min(n_ctx, std::max(n_pad, GGML_PAD(n_history, n_pad)));
 
     uint64_t nb_k = 0, nb_v = 0;
     llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
