@@ -463,9 +463,19 @@ endif
 ifndef RISCV_CROSS_COMPILE
 
 ifeq ($(UNAME_M),$(filter $(UNAME_M),x86_64 i686 amd64))
+ifdef PORTABLE
+	# Portable build: target the x86-64-v2 baseline (SSE4.2/SSSE3/POPCNT) so the
+	# binaries run on older CPUs without AVX/AVX2 (e.g. Intel Celeron N3000).
+	# The Makefile path compiles all ggml-cpu sources with a single global
+	# -march (no per-ISA fat objects / runtime dispatch), so this flag decides
+	# the ISA of the whole binary. Build with: make PORTABLE=1 ...
+	MK_CFLAGS     += -march=x86-64-v2 -mtune=generic
+	HOST_CXXFLAGS += -march=x86-64-v2 -mtune=generic
+else
 	# Use all CPU extensions that are available:
 	MK_CFLAGS     += -march=native -mtune=native
 	HOST_CXXFLAGS += -march=native -mtune=native
+endif
 
 	# Usage AVX-only
 	#MK_CFLAGS   += -mfma -mf16c -mavx
