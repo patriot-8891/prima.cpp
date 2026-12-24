@@ -1175,7 +1175,14 @@ src/llama-dist.o: \
 	src/llama-dist.h \
 	src/llama-dist-wire.h \
 	src/llama-ubatch.h \
+	src/llama-context.h \
+	src/llama-model.h \
+	src/llama-mmap.h \
+	src/llama-batch.h \
+	src/llama-cparams.h \
+	src/llama-kv-cache.h \
 	src/llama-impl.h \
+	src/network-utils.h \
 	include/llama.h \
 	include/zmq.hpp \
 	include/zmq_addon.hpp \

@@ -91,12 +91,18 @@ intermixed with the fork's distributed code.
   `llama_init_sockets` / `llama_send_meta` and a `libzmq.so.5` dependency —
   still **no end-to-end distributed run through CMake** (Makefile remains
   the tested path).
-- [ ] **Stage 1b**: move the socket lifecycle (`llama_init_sockets`,
+- [x] **Stage 1b**: moved the socket lifecycle (`llama_init_sockets`,
   `llama_gather/send_device_info`, `llama_bcast_*`, `llama_rebuild_topo`,
-  `llama_recv_layer_setup`, `llama_free_sockets`) into `llama-dist.cpp`.
-  Unblocked — `struct llama_context` is in `src/llama-context.h` now. Keep
-  `#include "zmq_addon.hpp"` in `src/llama.cpp`: the decode path and the
-  public `llama_send/recv_*` API use the sockets too.
+  `llama_recv_layer_setup`, `llama_forward_messages`, `llama_free_sockets`,
+  `llama_update_context_with_rankworld`, plus the `map_rank_to_port` /
+  `try_connect` helpers) verbatim into `src/llama-dist.cpp` (471 lines, now
+  ~800). No new declarations were needed - they are already in the public
+  `include/llama.h`. `src/llama.cpp` 22138 → 21666. `zmq_addon.hpp` stays in
+  `src/llama.cpp` for now: the decode path and the public `llama_send/recv_*`
+  API use the sockets too. Validated: Vulkan build (same 4 pre-existing
+  warnings, 2 of them simply moved to `llama-dist.cpp`),
+  `tests/test-layer-window`, smoke `world1` / `world2-local` / `server`
+  (greedy output unchanged), CPU-only `cmake --build --target llama`.
 - [ ] **Stage 2.0**: private type headers — the enabler for 1b and 2.
   Following upstream's seams (`llama-hparams.h`, `llama-cparams.h`,
   `llama-batch.h`, `llama-kv-cache.h`, `llama-model.h`, `llama-context.h`,
@@ -127,6 +133,8 @@ intermixed with the fork's distributed code.
     so `zmq.hpp` stays out of the future model TUs. `src/llama.cpp`
     23237 → 22138. Validated as before (4 pre-existing warnings, test,
     `world1` / `world2-local` / `server`); `llama.o` 56.8 → 54.5 s.
+    These four headers are what unblocked Stage 1b above; `src/llama.cpp`
+    is at 21666 lines now, `llama.o` at ~53.5 s.
 
   - [ ] `src/llama-graph.h` — `llm_graph_context` / build-context helpers.
   - [ ] `src/llama-model-loader.h` — `llama_model_loader` (needs the

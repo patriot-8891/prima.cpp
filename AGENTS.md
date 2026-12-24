@@ -25,14 +25,21 @@ this is a personal fork; do **not** open PRs to upstream.
 ## Code layout
 
 - Distributed code lives outside `src/llama.cpp` (branch `refactor-split`):
-  - `src/llama-dist.{h,cpp}` — layer-window mapping only (`this_layer_is_mine`,
-    `map_layer_to_local_id`, `map_layer_to_subgf_id`). `llama-dist.h` pulls in
-    nothing but `llama.h` + `<cstdint>`, so any future `src/models/*.cpp` TU
-    can use it without touching ZeroMQ.
+  - `src/llama-dist.h` — layer-window mapping only (`this_layer_is_mine`,
+    `map_layer_to_local_id`, `map_layer_to_subgf_id`). It pulls in nothing but
+    `llama.h` + `<cstdint>`, so any future `src/models/*.cpp` TU can use it
+    without touching ZeroMQ.
   - `src/llama-dist-wire.h` — the wire protocol: `struct sync_meta`,
     `struct input_tensors`, `topohelper_to_messages`, `llama_send/recv_meta`,
-    `llama_send/recv_tensors` (includes `zmq.hpp`). Implemented in
-    `src/llama-dist.cpp`.
+    `llama_send/recv_tensors` (includes `zmq.hpp`).
+  - `src/llama-dist.cpp` — the implementation of both of the above plus the
+    **socket lifecycle** (`llama_init_sockets`, `llama_gather/send_device_info`,
+    `llama_bcast_startup_args`, `llama_bcast_layer_setup`, `llama_rebuild_topo`,
+    `llama_recv_layer_setup`, `llama_forward_messages`, `llama_free_sockets`,
+    `llama_update_context_with_rankworld`, and the `map_rank_to_port` /
+    `try_connect` helpers). These are declared in the public `include/llama.h`,
+    so no extra header is needed for them; ~470 lines moved out of
+    `src/llama.cpp` in Stage 1b.
   - `src/llama-ubatch.h` — `struct llama_ubatch`.
   - `src/llama-batch.h` — `struct llama_sbatch_seq` / `struct llama_sbatch`
     (sequence-length-aware batch splitting), header-only.
@@ -68,22 +75,21 @@ this is a personal fork; do **not** open PRs to upstream.
   order `1, 2, …, n_world-1, 0`, so `-lw "16,8"` gives layers **0..7 to rank 1**
   and layers 8..23 (the tail, incl. the output layer) to the master rank 0.
   `tests/test-layer-window` pins this down.
-- Still in `src/llama.cpp` (~22.1k lines) is the **socket lifecycle** —
-  `llama_init_sockets`, `llama_gather_device_info`, `llama_send_device_info`,
-  `llama_bcast_startup_args`, `llama_bcast_layer_setup`, `llama_rebuild_topo`,
-  `llama_recv_layer_setup`, `llama_free_sockets`, `llama_update_context_with_rankworld`.
-  `struct llama_context` is now exposed in `src/llama-context.h`, so this move
-  (Stage 1b) is unblocked; `zmq_addon.hpp` still has to stay in `llama.cpp`,
-  because the decode path and the public `llama_send/recv_*` API also use the
-  sockets, not only the lifecycle functions.
+- The **socket lifecycle** is out of `src/llama.cpp` (Stage 1b, see
+  `src/llama-dist.cpp` above). `src/llama.cpp` (~21.7k lines) still keeps the
+  remaining ZeroMQ callers - the decode path (`llama_recv_meta` /
+  `llama_send_meta` / `llama_recv_tensors` in `llama_decode_internal`) and the
+  public `llama_send/recv_*` API - so `#include "zmq_addon.hpp"` stays there
+  until those move out with `llama-context.cpp` / `llama-graph.cpp`.
 - `struct llm_build_context` (~9k lines, one `build_*` method per architecture)
   and `llm_load_tensors` (~2k lines, 51-case switch) are the remaining
   monoliths. Only 7 architectures are reachable from `llama_build_graph`
   (the rest die on a `GGML_ASSERT`), so ~80% of the builders is dead code.
   Plan: live builders → `src/models/{arch}.cpp`, dead ones →
   `src/models/unsupported.cpp` (off the critical path). A single
-  `make src/llama.o` costs ~54 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
-  the critical path of any parallel build; `src/llama-dist.cpp` costs ~2 s.
+  `make src/llama.o` costs ~53 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
+  the critical path of any parallel build; `src/llama-dist.cpp` now costs ~5 s
+  (it compiles the sockets plus `llama-context.h`).
 
 ## Branches & workflow
 
