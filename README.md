@@ -10,6 +10,19 @@ prima.cpp is a **distributed implementation** of [llama.cpp](https://github.com/
 
 Worried about OOM or your device stucking? Never again! prima.cpp keeps its **memory pressure below 10%**, you can run very large models while enjoying Tiktok (if you don't mind the inference speed).
 
+## 🔧 Fork notes (branch `research`)
+
+This repo is a personal fork of [OpenCPIL/prima.cpp](https://github.com/OpenCPIL/prima.cpp). The `research` branch (renamed from `vulkan` — it now covers more than Vulkan) keeps the fork's validated progress on top of upstream:
+
+- **Experimental Vulkan GPU support** (AMD via RADV, Intel ANV in theory): build with `make GGML_VULKAN=1`; the profiler measures Vulkan FLOPs / VRAM bandwidth and the auto-scheduler offloads layers to Vulkan devices just like CUDA/Metal. Tested on a single AMD Radeon RX 550 (3.5 GiB VRAM).
+- **More architectures in windowed/distributed mode**: Qwen (v1), Qwen2MoE, Qwen3 / Qwen3MoE, and RWKV6-Qwen2 (validated with the real QRWKV6-7B-Instruct Q4_K_M).
+- **Recurrent-arch profiler support** (flops model, KV-less memory accounting, memcpy-benchmark skip) so world-2 auto-scheduling actually works for `rwkv6qwen2`.
+- **Worker-loop robustness**: workers survive a killed master — self-exit after a failed-decode streak, STOP polling with timeout in both `llama-cli` and `llama-server`.
+- **`make PORTABLE=1`** — x86-64-v2 (SSE4.2) baseline build for hosts without AVX2 (e.g. Intel Celeron N3000); the default build uses `-march=native`.
+- **Cross-machine validation** between two physical machines (a GPU host + a slow CPU-only host): world-2/world-3 manual `-lw` with heterogeneous GPU+CPU layer splits, and `llama-server` over the network (`/completion`, `/v1/chat/completions`); greedy outputs are byte-identical across world-1 / world-2 / world-3.
+
+Known issues and next steps are tracked in [TODO.md](TODO.md); contributor/agent notes in [AGENTS.md](AGENTS.md). Do not open PRs to upstream from this fork's branches.
+
 ## 🚀 Performance
 How about speed? Built upon llama.cpp, but it’s **15x faster!** 🚀 On my poor devices, QwQ-32B generates 11 tokens per second, and Llama 3-70B generates 1.5 tokens per second. That's about the same speed as audiobook apps, from slow to fast speaking. We plan to power a **Home Siri** soon, then we can have private chats without privacy concerns.
 
@@ -108,6 +121,12 @@ Here are the models we have tested so far. You can also try more on Hugging Face
 - **DeepSeek R1-32B (Q4K, Q6K, Q80, [IQ1](https://huggingface.co/mradermacher/deepseek-r1-qwen-2.5-32B-ablated-i1-GGUF)):** [deepseek-ai.DeepSeek-R1-Distill-Qwen-32B](https://huggingface.co/DevQuasar/deepseek-ai.DeepSeek-R1-Distill-Qwen-32B-GGUF)
 - **DeepSeek R1-70B (Q4K, Q6K, Q80, [IQ1](https://huggingface.co/bartowski/DeepSeek-R1-Distill-Llama-70B-GGUF)):** [DeepSeek-R1-Distill-Llama-70B](https://huggingface.co/unsloth/DeepSeek-R1-Distill-Llama-70B-GGUF)
 
+### Added in this fork (`research`)
+Windowed/distributed support was extended to:
+- **Qwen (v1)** — fused QKV, world-aware loader/builder
+- **Qwen2MoE / Qwen3 / Qwen3MoE** — windowed graphs (Qwen2MoE with the shared-expert gate)
+- **RWKV6-Qwen2** — recurrent QRWKV6 family; validated with [QRWKV6-7B-Instruct Q4_K_M](https://huggingface.co/mradermacher/QRWKV6-7B-Instruct-GGUF) (world-1/2, server, cross-machine)
+
 ## ⚙️ How to Use?
 
 ### Prerequisites
@@ -159,6 +178,14 @@ make USE_HIGHS=1 -j$(nproc)
 
 # If you have CUDA installed, add GGML_CUDA=1:
 make GGML_CUDA=1 -j$(nproc)  
+
+# If you have an AMD/Intel GPU (this fork's experimental backend), add GGML_VULKAN=1:
+# (needs vulkan-headers, vulkan-loader, and glslc from glslang)
+make GGML_VULKAN=1 -j$(nproc)
+
+# On hosts without AVX2 (e.g. Intel Celeron N3000 / Braswell), build portable
+# (x86-64-v2 = SSE4.2 baseline, slower but runs everywhere x86-64):
+make PORTABLE=1 -j$(nproc)
 
 # For macOS with very large models, disable Metal might be better:
 make LLAMA_NO_METAL=1 -j$(nproc)  
@@ -367,7 +394,7 @@ Not yet—but it's on the roadmap. Currently, prima.cpp can run on Linux, macOS,
 
 **6. Does it support Vulkan or AMD GPUs?**
 
-Yes, experimental Vulkan support was added in this fork. Build with `make GGML_VULKAN=1` (requires `vulkan-headers`, `vulkan-loader` and `glslc` from `glslang`); AMD GPUs via RADV work. The profiler measures Vulkan FLOPs/VRAM bandwidth, and the auto-scheduler can offload layers to Vulkan devices just like CUDA/Metal. Tested on a single AMD Radeon RX 550 (RADV POLARIS12); other vendors/drivers are untested.
+Yes, experimental Vulkan support was added in this fork (branch `research`). Build with `make GGML_VULKAN=1` (requires `vulkan-headers`, `vulkan-loader` and `glslc` from `glslang`); AMD GPUs via RADV work. The profiler measures Vulkan FLOPs/VRAM bandwidth, and the auto-scheduler can offload layers to Vulkan devices just like CUDA/Metal. Distributed mode also works cross-machine with a Vulkan node and a CPU-only node (validated: 16 GPU layers + 8 CPU layers on two physical machines). VRAM is tight on small GPUs — e.g. on the 3.5 GiB RX 550 use `-ngl 8` for a 7B Q4_K_M, not `-ngl 99`. Other vendors/drivers are untested.
 
 Caveats:
 - Use `--main-gpu N` (`-mg N`) to select the Vulkan device when a machine has several GPUs (the profiler and context also honor it).
