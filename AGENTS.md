@@ -63,6 +63,17 @@ this is a personal fork; do **not** open PRs to upstream.
     members. Those are held by pointer, so the header only forward-declares
     `zmq::context_t` / `zmq::socket_t` and `zmq.hpp` stays out of every TU
     that includes it.
+  - `src/llama-graph.{h,cpp}` — the `llm_build` layer: `llm_build_cb`, the
+    `llm_ffn_* / llm_norm_type` enums, the shared build helpers
+    (`llm_build_inp_embd`, `llm_build_kv_store`, `llm_build_lora_mm[_id]`,
+    `llm_build_norm`, `llm_build_ffn`, `llm_build_moe_ffn`, `llm_build_kqv`,
+    `llm_build_kv`, `llm_build_copy_mask_state`, `llm_build_mamba`,
+    `llm_build_rwkv6_time_mix`, `llm_build_rwkv6_channel_mix`) and
+    `struct llm_build_context`. Declarations live in the header, the bodies in
+    the `.cpp` (the `build_*` methods are plain out-of-line definitions, which
+    is what allows moving the per-architecture ones to `src/models/*.cpp`).
+    `llama_model_max_nodes` lost its `static` and is declared in
+    `llama-model.h` because both layers need it.
   - `src/llama-arch.{h,cpp}` — `llm_arch`, `llm_kv`, `llm_tensor`, `LLM_KV`,
     `LLM_TN`, `llm_arch_from_string` and the three name tables
     (`LLM_ARCH_NAMES`, `LLM_KV_NAMES`, `LLM_TENSOR_NAMES` — the last one is
@@ -76,20 +87,21 @@ this is a personal fork; do **not** open PRs to upstream.
   and layers 8..23 (the tail, incl. the output layer) to the master rank 0.
   `tests/test-layer-window` pins this down.
 - The **socket lifecycle** is out of `src/llama.cpp` (Stage 1b, see
-  `src/llama-dist.cpp` above). `src/llama.cpp` (~21.7k lines) still keeps the
-  remaining ZeroMQ callers - the decode path (`llama_recv_meta` /
-  `llama_send_meta` / `llama_recv_tensors` in `llama_decode_internal`) and the
-  public `llama_send/recv_*` API - so `#include "zmq_addon.hpp"` stays there
-  until those move out with `llama-context.cpp` / `llama-graph.cpp`.
-- `struct llm_build_context` (~9k lines, one `build_*` method per architecture)
-  and `llm_load_tensors` (~2k lines, 51-case switch) are the remaining
-  monoliths. Only 7 architectures are reachable from `llama_build_graph`
+  `src/llama-dist.cpp` above). `src/llama.cpp` (~13.7k lines) still keeps the
+  remaining ZeroMQ callers - one branch in `llama_decode_internal` and the
+  `llama_send_kv_cache_*` API - so `#include "zmq_addon.hpp"` stays there for
+  now (it is cheap: parsing it costs ~0.8 s, so it is not what makes
+  `llama.o` slow).
+- `struct llm_build_context` now lives in `src/llama-graph.{h,cpp}`; the
+  `llama_model_loader` / `llm_load_tensors` (~2k lines, 51-case switch) and
+  the quantize + save code are the remaining monoliths inside `src/llama.cpp`.
+  Only 7 architectures are reachable from `llama_build_graph`
   (the rest die on a `GGML_ASSERT`), so ~80% of the builders is dead code.
   Plan: live builders → `src/models/{arch}.cpp`, dead ones →
   `src/models/unsupported.cpp` (off the critical path). A single
-  `make src/llama.o` costs ~53 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
-  the critical path of any parallel build; `src/llama-dist.cpp` now costs ~5 s
-  (it compiles the sockets plus `llama-context.h`).
+  `make src/llama.o` costs ~50 s on host2 (vs ~17 s for `ggml.c`), i.e. it is
+  still the critical path of any parallel build; `src/llama-graph.cpp` costs
+  ~8 s and `src/llama-dist.cpp` ~5 s.
 
 ## Branches & workflow
 

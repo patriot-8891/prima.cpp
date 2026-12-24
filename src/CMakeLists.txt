@@ -16,6 +16,8 @@ add_library(llama
             llama.cpp
             llama-arch.cpp
             llama-arch.h
+            llama-graph.cpp
+            llama-graph.h
             llama-dist.cpp
             network-utils.cpp
             llama-vocab.cpp

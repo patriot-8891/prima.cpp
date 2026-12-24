@@ -961,6 +961,7 @@ OBJ_LLAMA = \
 	src/llama.o \
 	src/llama-arch.o \
 	src/llama-dist.o \
+	src/llama-graph.o \
 	src/llama-vocab.o \
 	src/llama-grammar.o \
 	src/llama-sampling.o \
@@ -1190,6 +1191,27 @@ src/llama-dist.o: \
 	common/profiler.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+src/llama-graph.o: \
+	src/llama-graph.cpp \
+	src/llama-graph.h \
+	src/llama-arch.h \
+	src/llama-batch.h \
+	src/llama-cparams.h \
+	src/llama-context.h \
+	src/llama-dist.h \
+	src/llama-hparams.h \
+	src/llama-kv-cache.h \
+	src/llama-mmap.h \
+	src/llama-model.h \
+	src/llama-ubatch.h \
+	src/llama-vocab.h \
+	src/llama-impl.h \
+	include/llama.h \
+	ggml/include/ggml.h \
+	ggml/include/ggml-alloc.h \
+	ggml/include/ggml-backend.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 src/llama.o: \
 	src/llama.cpp \
 	src/llama-impl.h \
@@ -1203,6 +1225,7 @@ src/llama.o: \
 	src/llama-model.h \
 	src/llama-adapter.h \
 	src/llama-context.h \
+	src/llama-graph.h \
 	src/llama-dist.h \
 	src/llama-dist-wire.h \
 	src/llama-vocab.h \

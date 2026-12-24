@@ -369,3 +369,7 @@ struct llama_model {
         }
     }
 };
+
+// the graph-builder context needs a per-model node budget (defined in llama.cpp
+// for now, it moves with llama-model.cpp)
+size_t llama_model_max_nodes(const llama_model & model);

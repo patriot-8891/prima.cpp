@@ -136,22 +136,35 @@ intermixed with the fork's distributed code.
     These four headers are what unblocked Stage 1b above; `src/llama.cpp`
     is at 21666 lines now, `llama.o` at ~53.5 s.
 
-  - [ ] `src/llama-graph.h` — `llm_graph_context` / build-context helpers.
   - [ ] `src/llama-model-loader.h` — `llama_model_loader` (needs the
     declare-in-header / define-in-`.cpp` split, unlike the verbatim moves).
   Each header: verbatim move → `make -j24 GGML_VULKAN=1` →
   `tests/test-layer-window` → `scripts/smoke/{world1,world2-local,server}.sh`.
-  Stage 2.0 is done once `llama-graph.h` exists; what remains beyond it is
-  "declare + move bodies", not verbatim.
+  Stage 2.0 is done: every type the model / graph layers need now has a
+  private header (`llama-graph.h` was the last one, see Stage 2).
 
 - [ ] **Stage 2**: split `src/llama.cpp` along upstream's seams:
-  `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of
-  the 7 supported architectures (definitions can move TU-by-TU without
-  changing the class), plus `llama-model.cpp` (loader + `llm_load_tensors`),
-  `llama-graph.cpp`, `llama-context.cpp` (decode/set_inputs/graph_compute),
-  `llama-quant.cpp`, `llama-arch.cpp`. Target: `src/llama.o` 58 s → ~15 s.
-  Optional: drop the ~35 dead builders (assert in `llama_build_graph` only
-  allows LLAMA/QWEN/QWEN2/QWEN2MOE/QWEN3/QWEN3MOE/RWKV6QWEN2).
+  - [x] `src/llama-graph.{h,cpp}` — the whole `llm_build` section
+    (typedef + 3 enums + 13 build helpers + `struct llm_build_context`,
+    7978 lines) moved out of `src/llama.cpp`. The 68 inline methods were
+    rewritten mechanically into declarations (header) + out-of-line
+    definitions (`llama-graph.cpp`); a verification pass compared all 6890
+    definition lines with the original text (0 differences besides the
+    `llm_build_context::` qualifier and the two `= true` defaults that stay in
+    the header). `llama_model_max_nodes` is no longer `static`.
+    `src/llama.cpp` 21666 → 13686; `llama.o` 53.5 → 49.8 s, `llama-graph.o`
+    7.8 s. Validated: Vulkan build (same 4 warnings, 1 relocated),
+    `tests/test-layer-window`, smoke `world1` / `world2-local` / `server`.
+    Note: the graph split alone barely helps the critical path - `llama.cpp`
+    is slow mostly because of what is still in it (loader + quantize +
+    context), not because of `llm_build`; `zmq_addon.hpp` costs only ~0.8 s.
+  - [ ] `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of
+    the 7 supported architectures (the definitions are now standalone, so this
+    is a plain text move), plus `src/models/unsupported.cpp` for the ~41 dead
+    ones.
+  - [ ] `llama-model.cpp` + `llama-model-loader.{h,cpp}` (loader +
+    `llm_load_tensors`), `llama-context.cpp` (decode/set_inputs/graph_compute),
+    `llama-quant.cpp`. Target: `src/llama.o` 50 s → ~15 s.
 - [ ] **Stage 3**: split `ggml/src/ggml.c` (core vs ops vs per-family
   kernels) and add per-ISA TUs + runtime CPUID dispatch — this is also what
   makes the AVX2 FMA GLA item above implementable and turns `PORTABLE=1`
