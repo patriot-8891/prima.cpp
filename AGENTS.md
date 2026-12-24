@@ -74,6 +74,14 @@ this is a personal fork; do **not** open PRs to upstream.
     is what allows moving the per-architecture ones to `src/models/*.cpp`).
     `llama_model_max_nodes` lost its `static` and is declared in
     `llama-model.h` because both layers need it.
+  - `src/models/*.cpp` — one TU per architecture, upstream-style (named after
+    the arch: `llama.cpp`, `qwen.cpp`, `qwen2.cpp`, `qwen3.cpp`,
+    `qwen2moe.cpp`, `qwen3moe.cpp`, `rwkv6qwen2.cpp`). Each only includes
+    `llama-graph.h`. `src/models/unsupported.cpp` holds the 40 builders that
+    `llama_build_graph` never dispatches to - kept so that porting an
+    architecture from upstream is a file move plus one `case`. The Makefile
+    picks the directory up with `$(wildcard src/models/*.cpp)` and a
+    `src/models/%.o` pattern rule, so adding a file needs no Makefile edit.
   - `src/llama-arch.{h,cpp}` — `llm_arch`, `llm_kv`, `llm_tensor`, `LLM_KV`,
     `LLM_TN`, `llm_arch_from_string` and the three name tables
     (`LLM_ARCH_NAMES`, `LLM_KV_NAMES`, `LLM_TENSOR_NAMES` — the last one is

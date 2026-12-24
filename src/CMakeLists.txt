@@ -18,6 +18,14 @@ add_library(llama
             llama-arch.h
             llama-graph.cpp
             llama-graph.h
+            models/llama.cpp
+            models/qwen.cpp
+            models/qwen2.cpp
+            models/qwen3.cpp
+            models/qwen2moe.cpp
+            models/qwen3moe.cpp
+            models/rwkv6qwen2.cpp
+            models/unsupported.cpp
             llama-dist.cpp
             network-utils.cpp
             llama-vocab.cpp

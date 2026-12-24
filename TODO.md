@@ -158,13 +158,22 @@ intermixed with the fork's distributed code.
     Note: the graph split alone barely helps the critical path - `llama.cpp`
     is slow mostly because of what is still in it (loader + quantize +
     context), not because of `llm_build`; `zmq_addon.hpp` costs only ~0.8 s.
-  - [ ] `src/models/<arch>.cpp` for the `llm_build_context::build_*` methods of
-    the 7 supported architectures (the definitions are now standalone, so this
-    is a plain text move), plus `src/models/unsupported.cpp` for the ~41 dead
-    ones.
+  - [x] `src/models/<arch>.cpp` — the 7 live builders (LLaMA, Qwen 1/2/3,
+    Qwen 2/3 MoE, RWKV6-Qwen2) each got their own TU, upstream-style names,
+    only including `llama-graph.h`. The 40 builders `llama_build_graph` never
+    dispatches to went to `src/models/unsupported.cpp` (kept for future ports,
+    off the critical path). Makefile: `$(wildcard src/models/*.cpp)` + a
+    `src/models/%.o` pattern rule; `src/CMakeLists.txt`: the 8 files listed.
+    `src/llama-graph.cpp` 7905 → 1363 lines. Timings: llama-graph.o 2.5 s,
+    models/unsupported.o 6.2 s, models/llama.o 1.6 s - but `src/llama.o` is
+    still 54 s, i.e. the builders were never the reason the main TU is slow.
+    Validated: Vulkan build (no new warnings), `tests/test-layer-window`,
+    smoke `world1` / `world2-local` / `server`.
   - [ ] `llama-model.cpp` + `llama-model-loader.{h,cpp}` (loader +
     `llm_load_tensors`), `llama-context.cpp` (decode/set_inputs/graph_compute),
-    `llama-quant.cpp`. Target: `src/llama.o` 50 s → ~15 s.
+    `llama-quant.cpp`. This is what actually moves `src/llama.o` off ~54 s -
+    the remaining code is template-heavy (`<regex>`, `std::map`, `sstream`)
+    rather than large. Target: `src/llama.o` 50 s → ~15 s.
 - [ ] **Stage 3**: split `ggml/src/ggml.c` (core vs ops vs per-family
   kernels) and add per-ISA TUs + runtime CPUID dispatch — this is also what
   makes the AVX2 FMA GLA item above implementable and turns `PORTABLE=1`

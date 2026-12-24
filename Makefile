@@ -969,6 +969,10 @@ OBJ_LLAMA = \
 	src/unicode-data.o \
 	src/network-utils.o \
 
+# per-architecture graph builders, one TU each (see src/models/). picked up by
+# wildcard so that porting an arch from unsupported.cpp only adds a file
+OBJ_LLAMA += $(patsubst %.cpp,%.o,$(wildcard src/models/*.cpp))
+
 OBJ_COMMON = \
 	common/profiler.o \
 	common/common.o \
@@ -1189,6 +1193,29 @@ src/llama-dist.o: \
 	include/zmq_addon.hpp \
 	ggml/include/ggml.h \
 	common/profiler.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# the model builders only need the graph layer + the headers it pulls in
+src/models/%.o: \
+	src/models/%.cpp \
+	src/llama-graph.h \
+	src/llama-adapter.h \
+	src/llama-arch.h \
+	src/llama-batch.h \
+	src/llama-cparams.h \
+	src/llama-context.h \
+	src/llama-dist.h \
+	src/llama-hparams.h \
+	src/llama-kv-cache.h \
+	src/llama-mmap.h \
+	src/llama-model.h \
+	src/llama-ubatch.h \
+	src/llama-vocab.h \
+	src/llama-impl.h \
+	include/llama.h \
+	ggml/include/ggml.h \
+	ggml/include/ggml-alloc.h \
+	ggml/include/ggml-backend.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 src/llama-graph.o: \
