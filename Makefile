@@ -964,6 +964,7 @@ OBJ_LLAMA = \
 	src/llama-graph.o \
 	src/llama-model.o \
 	src/llama-quant.o \
+	src/llama-context.o \
 	src/llama-state.o \
 	src/llama-chat.o \
 	src/llama-vocab.o \
@@ -1225,6 +1226,21 @@ src/llama-quant.o: \
 	src/llama-vocab.h \
 	include/llama.h \
 	ggml/include/ggml.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+src/llama-context.o: \
+	src/llama-context.cpp \
+	src/llama-context.h \
+	src/llama-dist.h \
+	src/llama-dist-wire.h \
+	src/llama-impl.h \
+	src/llama-graph.h \
+	src/llama-kv-cache.h \
+	src/llama-model.h \
+	src/llama-vocab.h \
+	include/llama.h \
+	ggml/include/ggml.h \
+	ggml/include/ggml-backend.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 src/llama-chat.o: \

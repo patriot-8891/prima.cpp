@@ -23,6 +23,7 @@ add_library(llama
             llama-quant.cpp
             llama-state.cpp
             llama-chat.cpp
+            llama-context.cpp
             models/llama.cpp
             models/qwen.cpp
             models/qwen2.cpp
