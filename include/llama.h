@@ -4,7 +4,19 @@
 #include "ggml.h"
 #include "ggml-backend.h"
 
+#ifdef __cplusplus
+// profiler.h includes llama.h back, so this works only in C++ TUs. In C
+// the structs it needs are forward-declared below (see tests/test-c.c).
 #include "profiler.h"
+#else
+struct device_info;
+struct startup_args;
+struct model_flops;
+struct model_params;
+struct model_bytes;
+#endif
+struct llama_model_loader;
+
 
 #include <stddef.h>
 #include <stdint.h>
@@ -477,11 +489,11 @@ extern "C" {
     LLAMA_API int  llama_send_device_info  (struct llama_context * ctx, struct device_info * dev_info);
     LLAMA_API int  llama_bcast_startup_args(struct llama_context * ctx, uint32_t rank, struct startup_args * args);
     LLAMA_API int  llama_bcast_layer_setup (struct llama_context * ctx, uint32_t * n_layer_window, uint32_t * n_gpu_layers);
-    LLAMA_API int  llama_rebuild_topo      (struct llama_context * ctx, 
-                                                        uint32_t * n_layer_window, 
-                                              struct device_info * desv_info_set, 
-                                                         NodeType* node_type,
-                                                         char    * is_forwarder);
+    LLAMA_API int  llama_rebuild_topo      (struct llama_context * ctx,
+                                                        uint32_t * n_layer_window,
+                                              struct device_info * desv_info_set,
+                                                enum NodeType * node_type,
+                                                          char    * is_forwarder);
     LLAMA_API int  llama_forward_messages   (struct llama_context * ctx);
     LLAMA_API int  llama_recv_layer_setup  (struct llama_context * ctx, uint32_t * n_layer_window, uint32_t * n_gpu_layers);
 
@@ -581,17 +593,19 @@ extern "C" {
     // Returns the embedding size of V in grouped query attention
     LLAMA_API uint32_t llama_model_n_embd_v_gqa(struct llama_model * model);
 
+#ifdef __cplusplus
     // Return the size of compute buffer size, including input tensors and activations
     LLAMA_API void llama_model_compute_buf_size(
                                    int64_t * cpu_buf,
                                    int64_t * gpu_buf,
-                  const struct llama_model * model, 
-         const struct llama_context_params   cparams, 
+                  const struct llama_model * model,
+         const struct llama_context_params   cparams,
                          enum backend_type   backend,
                                        int   my_rank,
                         struct model_bytes   n_bytes,
                                       bool   offload,
                                       bool   has_gpu_layers);
+#endif
 
     // Return the size of KV cache in the model
     LLAMA_API void llama_total_kv_size(
@@ -993,7 +1007,11 @@ extern "C" {
     LLAMA_API int32_t llama_decode(
             struct llama_context * ctx,
               struct llama_batch   batch,
-                            bool   server_mode = false);
+                            bool   server_mode
+#ifdef __cplusplus
+                                     = false
+#endif
+    );
 
     // Set the number of threads used for decoding
     // n_threads is the number of threads used for generation (single token)

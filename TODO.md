@@ -189,8 +189,65 @@ intermixed with the fork's distributed code.
   `libllama` needs `common/` on the include path, and it forced a CMake
   workaround in Stage 1a.1. Fix by moving `gpu_props` out of the public API
   (upstream keeps `llama.h` self-contained) — belongs to Stage 2.0.
+  Partially mitigated (fork-fixes): `profiler.h` is now installed as a
+  PUBLIC_HEADER next to `llama.h`, and the header is C-compatible again
+  (`#ifdef __cplusplus` around `profiler.h`, `enum NodeType *`, C++-only
+  `llama_model_compute_buf_size`/`llama_decode` default arg) — `test-c.c`
+  compiles and links. The real fix above remains open.
+- [ ] **`-r` argument conflict**: `common/arg.cpp` registers `-r` twice with
+  different handlers (`--rank/--my-rank` at :687 and `--reverse-prompt` at
+  :969); `gpt_params_parse` hits "found different handlers for the same
+  argument: -r" — `tests/test-arg-parser` fails at runtime (it now builds,
+  see fork-fixes). Pre-existing, found while restoring the CMake build.
+
 - [ ] Do not mix this branch with the STOP/segfault fixes above; merge to
   `research` only after the smoke set in AGENTS.md passes.
+
+## Fork survey — sibling forks of OpenCPIL/prima.cpp (2026-12-24)
+
+All 27 forks surveyed (GitHub API + atom feeds); only 5 contain real work.
+Everything harvested carries an `Inspired-by:` trailer in the commit and a
+"Fork credits" entry in README.md.
+
+### Taken
+
+| Fork | Their commit | What we took | Our fix |
+|---|---|---|---|
+| feiiiiii5 | `e722782f` | CMake build restore (quantize options, `params.n_draft`, ...) | adapted, `fork-fixes` commit 1 |
+| berkkarahan | `48c6a57f` | idea: KV-size estimates with `ggml_row_size` + recurrent dims | commit 2 |
+| berkkarahan | `0972754c` | idea: catch model-load exceptions instead of `std::terminate` | commit 3 |
+| berkkarahan | `aaee8b4d` | idea: `parse_special` in `/tokenize` | commit 4 |
+| mugenchakoshi | `ff9b7090` | idea: Halda read-terms (experiment, not enabled blindly) | TODO below |
+
+### Left for later
+
+- [ ] **A6 — CMake export deps** (feiiiiii5 `e722782f`): `llama-config.cmake.in`
+  / `llama.pc.in` do not export `-lzmq`/threads for static builds. Deferred:
+  CMake is not a tested path here (Stage 4, see the Makefile-hygiene item).
+- [ ] **B4 — FIM infill robustness** (`examples/server/server.cpp:2124-2155`):
+  hardcoded `space_token = 29871`; `if (middle_token >= 0)` allows a missing
+  FIM token; `input_prefix`/`input_suffix` not validated as strings; no
+  `parse_special=false` path for literal FIM input. Ideas: berkkarahan
+  `0c2f229a`, `6681aec0`.
+- [ ] **C1 — Halda read-terms** (mugenchakoshi `ff9b7090`): RAM/VRAM read
+  terms of the latency model are commented out in `common/common.cpp`
+  (:920, :946, :963, :980). Enable **only after measuring** — it changes the
+  auto layer placement; re-run `scripts/smoke/all.sh` + world-2 auto.
+- [ ] **FLOPs metrics precision** (berkkarahan `eea62f4d`): `float → double`
+  in `device_matrix_flops` and derived metrics (`common/profiler.{h,cpp}`).
+  Accuracy, not a bug; changes signatures.
+- [ ] **zhpierre7-gif `42fc7fa3`** — TS SDK + Qwen3 support + `--log-file`
+  prefix (`prima_<prefix>_<ts>.log`). Feature, not a bugfix.
+- [ ] **wansongcc `464ef294`** — `scripts/convert_token_timing.py` (JSONL
+  token timings → EdgeVisor report). Standalone, not a bugfix.
+- [ ] **berkkarahan — own line (153 commits)**: Qwen3.5 hybrid, T5, DEEPSEEK2,
+  HiGHS, Vulkan KV-quant, `prima-manifest.h`, `tools/profile_tool.cpp`,
+  chat-runtime. Patches do not apply (different files/types), but revisit as
+  an idea source when porting architectures.
+- [ ] **`7b6d492c`** (const-qualifier in `llama_set_inputs`) — not applicable:
+  `recurrent_state` does not exist in this tree.
+- [ ] **21 forks — plain upstream mirrors** (README/logo churn only),
+  verified via atom feeds.
 
 ## Done (validated / fixed)
 

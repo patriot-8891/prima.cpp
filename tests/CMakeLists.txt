@@ -137,4 +137,10 @@ endif()
 # dummy executable - not installed
 get_filename_component(TEST_TARGET test-c.c NAME_WE)
 add_executable(${TEST_TARGET} test-c.c)
-target_link_libraries(${TEST_TARGET} PRIVATE llama)
+# libcommon.a is C++; without this CMake would link with the C driver
+set_target_properties(${TEST_TARGET} PROPERTIES LINKER_LANGUAGE CXX)
+# llama pulls in common/profiler.cpp, which uses gpt_log_* from common/log.cpp;
+# those objects come from libllama.so, so libcommon.a must be scanned after it.
+# $<TARGET_FILE:common> is used instead of the plain target name because CMake
+# would otherwise reorder libcommon.a in front of the shared llama library.
+target_link_libraries(${TEST_TARGET} PRIVATE llama $<TARGET_FILE:common>)
