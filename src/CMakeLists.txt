@@ -34,6 +34,7 @@ add_library(llama
             models/unsupported.cpp
             llama-dist.cpp
             network-utils.cpp
+            ../common/profiler.cpp
             llama-vocab.cpp
             llama-grammar.cpp
             llama-sampling.cpp

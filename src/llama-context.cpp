@@ -1,6 +1,7 @@
 #include "llama-impl.h"
 
 #include "llama-context.h"
+#include "llama-internal.h"
 #include "llama-dist.h"
 #include "llama-dist-wire.h"
 #include "llama-graph.h"
@@ -671,11 +672,11 @@ void llama_kv_cache_defrag(struct llama_kv_cache & cache) {
     }
 }
 
-uint32_t llama_kv_cache_get_padding(const struct llama_cparams & cparams) {
+static uint32_t llama_kv_cache_get_padding(const struct llama_cparams & cparams) {
     // the FA kernels require padding to avoid extra runtime boundary checks
     return cparams.flash_attn ? 256u : 32u;
 }
-int get_layer_id(const ggml_tensor * tensor) {
+static int get_layer_id(const ggml_tensor * tensor) {
     std::string name(ggml_get_name(tensor));
     std::regex  layer_id_regex(R"(\.([0-9]+)\.)");
     std::smatch match;
@@ -689,7 +690,7 @@ int get_layer_id(const ggml_tensor * tensor) {
 
 
 
-struct ggml_cgraph * llama_build_graph_defrag(llama_context & lctx, const std::vector<uint32_t> & ids) {
+static struct ggml_cgraph * llama_build_graph_defrag(llama_context & lctx, const std::vector<uint32_t> & ids) {
     llama_ubatch dummy = {};
     dummy.equal_seqs = true;
 
@@ -706,7 +707,7 @@ struct ggml_cgraph * llama_build_graph_defrag(llama_context & lctx, const std::v
     return result;
 }
 
-struct ggml_cgraph * llama_build_graph_k_shift(llama_context & lctx) {
+static struct ggml_cgraph * llama_build_graph_k_shift(llama_context & lctx) {
     llama_ubatch dummy = {};
     dummy.equal_seqs = true;
 
@@ -987,7 +988,7 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
     return result;
 }
 
-void llama_set_k_shift(llama_context & lctx) {
+static void llama_set_k_shift(llama_context & lctx) {
     const int64_t kv_size = lctx.kv_self.size;
 
     assert(ggml_backend_buffer_is_host(lctx.inp_K_shift->buffer));
@@ -999,7 +1000,7 @@ void llama_set_k_shift(llama_context & lctx) {
     }
 }
 
-void llama_set_s_copy(llama_context & lctx) {
+static void llama_set_s_copy(llama_context & lctx) {
     const int64_t kv_size = lctx.kv_self.size;
 
     assert(ggml_backend_buffer_is_host(lctx.inp_s_copy->buffer));
@@ -1011,7 +1012,7 @@ void llama_set_s_copy(llama_context & lctx) {
     }
 }
 
-int32_t llama_relative_position_bucket(llama_pos x, llama_pos y, uint64_t n_buckets, bool bidirectional) {
+static int32_t llama_relative_position_bucket(llama_pos x, llama_pos y, uint64_t n_buckets, bool bidirectional) {
     // TODO move to hparams if a T5 variant appears that uses a different value
     const int64_t max_distance = 128;
 
@@ -1035,7 +1036,7 @@ int32_t llama_relative_position_bucket(llama_pos x, llama_pos y, uint64_t n_buck
     return relative_bucket;
 }
 
-void llama_view_data(float * data, int n=10) {
+static void llama_view_data(float * data, int n=10) {
     if (data != nullptr && n > 0) {
         for (int i = 0; i < n; i++) LLAMA_LOG_INFO("%f ", data[i]);
         LLAMA_LOG_INFO("\n");
@@ -1043,7 +1044,7 @@ void llama_view_data(float * data, int n=10) {
     }
 }
 
-void llama_view_tensor(struct ggml_tensor * tensor, int n=10, bool is_int32 = false) {
+static void llama_view_tensor(struct ggml_tensor * tensor, int n=10, bool is_int32 = false) {
     if (tensor != nullptr && tensor->data != nullptr && n > 0) {
         LLAMA_LOG_INFO("[%s] ", tensor->name);
         if (is_int32) {
@@ -1058,7 +1059,7 @@ void llama_view_tensor(struct ggml_tensor * tensor, int n=10, bool is_int32 = fa
     }
 }
 
-void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
+static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
     //
     // set input data
     //
@@ -1580,7 +1581,7 @@ void llama_output_reorder(struct llama_context * ctx) {
     }
 }
 
-void llama_graph_compute(
+static void llama_graph_compute(
           llama_context & lctx,
             ggml_cgraph * gf,
    ggml_backend_sched_t   sched,
@@ -1605,7 +1606,7 @@ void llama_graph_compute(
 // distributed wire protocol (sync_meta, input_tensors, send/recv meta and
 // tensors) is in llama-dist.h / llama-dist.cpp
 
-bool is_tensor_loaded(struct ggml_tensor * tensor) {
+static bool is_tensor_loaded(struct ggml_tensor * tensor) {
     void * addr = (void *)tensor->data;
     size_t size = ggml_nbytes(tensor);
 
@@ -1657,7 +1658,7 @@ bool is_tensor_loaded(struct ggml_tensor * tensor) {
     #endif
 }
 
-float is_graph_loaded(struct ggml_cgraph * cgraph) {
+static float is_graph_loaded(struct ggml_cgraph * cgraph) {
     uint32_t n_loaded = 0;
     uint32_t n_total  = 0;
     for (int i = 0; i < ggml_graph_n_leafs(cgraph); i++) {
@@ -1678,7 +1679,7 @@ float is_graph_loaded(struct ggml_cgraph * cgraph) {
     return float(n_loaded) / float(n_total) * 100.0f;
 }
 
-void manage_graph_tensors(struct ggml_cgraph * cgraph, int advice, bool force) {
+static void manage_graph_tensors(struct ggml_cgraph * cgraph, int advice, bool force) {
     long page_size = sysconf(_SC_PAGESIZE);
 
     struct Segment {

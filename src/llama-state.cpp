@@ -1,6 +1,7 @@
 #include "llama-impl.h"
 
 #include "llama-context.h"
+#include "llama-internal.h"
 #include "llama-kv-cache.h"
 #include "llama-model.h"
 #include "llama-vocab.h"

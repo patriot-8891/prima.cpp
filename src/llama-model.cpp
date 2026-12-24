@@ -2034,7 +2034,6 @@ void llm_load_rwkv6qwen2_tensors(
     }
 
     auto ctx_for_layer       = [&](int i) { return ctx_map.at(model.buft_layer[i].buft); };
-    auto ctx_for_layer_split = [&](int i) { return ctx_map.at(model.buft_layer[i].buft_matrix); };
 
     const llama_hparams hparams = model.hparams;
     const int64_t n_embd        = hparams.n_embd;

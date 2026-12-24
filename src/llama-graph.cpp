@@ -889,8 +889,8 @@ struct ggml_tensor * llm_build_rwkv6_time_mix(
         cur = ggml_add(ctx, ggml_mul(ctx, cur, layer->time_mix_ln), layer->time_mix_ln_b);
     } else {
         // qrwkv (rwkv6qwen2): gated linear attention
-        const int64_t head_count_kv = n_head_kv ? n_head_kv : head_count;
-        if (head_count_kv != head_count) {
+        const int64_t head_count_kv = n_head_kv ? n_head_kv : (int64_t)head_count;
+        if (head_count_kv != (int64_t)head_count) {
             GGML_ASSERT(head_count % head_count_kv == 0);
             k = ggml_reshape_4d(ctx, k, head_size, 1, head_count_kv, n_tokens);
             v = ggml_reshape_4d(ctx, v, head_size, 1, head_count_kv, n_tokens);
