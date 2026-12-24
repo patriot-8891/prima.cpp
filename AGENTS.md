@@ -42,12 +42,17 @@ this is a personal fork; do **not** open PRs to upstream.
     `n_world` / `rank` / `n_worker` / `n_layer_window[32]` fields.
   - `src/llama-kv-cache.h` — `llama_kv_cell` + `llama_kv_cache` (ring buffer
     of KV cells, `k_l` / `v_l` per layer).
+  - `src/llama-arch.{h,cpp}` — `llm_arch`, `llm_kv`, `llm_tensor`, `LLM_KV`,
+    `LLM_TN`, `llm_arch_from_string` and the three name tables
+    (`LLM_ARCH_NAMES`, `LLM_KV_NAMES`, `LLM_TENSOR_NAMES` — the last one is
+    ~1000 lines of static data). `format()` moved here as an `inline` helper
+    (`llama-vocab.cpp` still has its own private copy).
   - `src/network-utils.{h,cpp}` — the fork's socket/device helpers.
 - The layer window is a **ring that starts at rank 1**: ranks are walked in the
   order `1, 2, …, n_world-1, 0`, so `-lw "16,8"` gives layers **0..7 to rank 1**
   and layers 8..23 (the tail, incl. the output layer) to the master rank 0.
   `tests/test-layer-window` pins this down.
-- Still in `src/llama.cpp` (~24.8k lines) is the **socket lifecycle** —
+- Still in `src/llama.cpp` (~23.2k lines) is the **socket lifecycle** —
   `llama_init_sockets`, `llama_gather_device_info`, `llama_send_device_info`,
   `llama_bcast_startup_args`, `llama_bcast_layer_setup`, `llama_rebuild_topo`,
   `llama_recv_layer_setup`, `llama_free_sockets`, `llama_update_context_with_rankworld`.

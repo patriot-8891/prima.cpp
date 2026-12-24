@@ -959,6 +959,7 @@ OBJ_GGML += \
 
 OBJ_LLAMA = \
 	src/llama.o \
+	src/llama-arch.o \
 	src/llama-dist.o \
 	src/llama-vocab.o \
 	src/llama-grammar.o \
@@ -1161,6 +1162,14 @@ src/network-utils.o: \
 	src/network-utils.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+src/llama-arch.o: \
+	src/llama-arch.cpp \
+	src/llama-arch.h \
+	src/llama-impl.h \
+	include/llama.h \
+	ggml/include/ggml.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 src/llama-dist.o: \
 	src/llama-dist.cpp \
 	src/llama-dist.h \
@@ -1178,6 +1187,7 @@ src/llama.o: \
 	src/llama.cpp \
 	src/llama-impl.h \
 	src/llama-ubatch.h \
+	src/llama-arch.h \
 	src/llama-batch.h \
 	src/llama-hparams.h \
 	src/llama-cparams.h \

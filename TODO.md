@@ -109,6 +109,13 @@ intermixed with the fork's distributed code.
     `src/llama.cpp` 25095 → 24827.
   - [x] `src/llama-kv-cache.h` — `llama_kv_cell` + `llama_kv_cache`.
     `src/llama.cpp` 24827 → 24760.
+  - [x] `src/llama-arch.{h,cpp}` — `llm_arch` / `llm_kv` / `llm_tensor`,
+    `LLM_KV`, `LLM_TN`, `llm_arch_from_string`, the three name tables and
+    `format()` (inline in the header). `src/llama.cpp` 24760 → 23237;
+    new TU costs 2.1 s. Note: `llama.o` is still ~57 s — the removed parts
+    were mostly static data, the remaining bulk is `llm_build_context`
+    (Stage 2 is what actually shortens the critical path).
+
   - [ ] `src/llama-model.h` — `LLM_KV` / `LLM_TN`, `llama_layer`,
     `llama_control_vector`, `llama_model`, LoRA structs (needs `llama-vocab.h`
     interplay; the biggest of the set).

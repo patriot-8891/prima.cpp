@@ -14,6 +14,8 @@ endif()
 add_library(llama
             ../include/llama.h
             llama.cpp
+            llama-arch.cpp
+            llama-arch.h
             llama-dist.cpp
             network-utils.cpp
             llama-vocab.cpp
