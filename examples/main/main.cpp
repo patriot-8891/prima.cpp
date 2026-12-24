@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include <thread>
+#include <atomic>
 
 #if defined (__unix__) || (defined (__APPLE__) && defined (__MACH__))
 #include <signal.h>
@@ -552,10 +553,21 @@ int main(int argc, char ** argv) {
     }
 
     char * stop_signal = nullptr;
+    std::atomic<bool> main_loop_done(false);
     std::thread signal_thread;
 
     if (my_rank != 0) {
-        signal_thread = std::thread(llama_free_sockets, ctx, &stop_signal);
+        // keep polling for the master's STOP until it arrives or the
+        // generation loop finishes (llama_free_sockets returns after each
+        // 5 s poll timeout with "TIMEOUT", so this stays joinable)
+        signal_thread = std::thread([&]() {
+            while (!main_loop_done.load()) {
+                llama_free_sockets(ctx, &stop_signal);
+                if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+                    return;
+                }
+            }
+        });
     }
 
     while ((n_remain != 0 && !is_antiprompt) || params.interactive) {
@@ -953,6 +965,7 @@ int main(int argc, char ** argv) {
         gpt_sampler_free(smpl);
         llama_free_sockets(ctx, &stop_signal);
     }
+    main_loop_done.store(true);
     if (my_rank != 0 && signal_thread.joinable()) {
         signal_thread.join();
     }

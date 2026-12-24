@@ -22071,8 +22071,15 @@ void llama_free_sockets(struct llama_context * ctx, char ** msg) {
         signal_sender.send(zmq::message_t("STOP", 4), zmq::send_flags::dontwait);
     }
 
-    zmq::message_t recv_msg;
-    if (ctx->signal_socket->recv(recv_msg, zmq::recv_flags::none)) {
+    // Wait for the STOP signal, but do not block forever: if the peer is
+    // gone (e.g. SIGKILLed), a blocking recv would never return. On timeout
+    // report "TIMEOUT" (NOT "STOP") and return — the caller decides whether
+    // to keep waiting or to shut down.
+    zmq::pollitem_t items[] = {{ctx->signal_socket->handle(), 0, ZMQ_POLLIN, 0}};
+    zmq::poll(&items[0], 1, std::chrono::milliseconds(5000));
+    if (items[0].revents & ZMQ_POLLIN) {
+        zmq::message_t recv_msg;
+        (void)ctx->signal_socket->recv(recv_msg, zmq::recv_flags::dontwait);
         std::string msg_str(static_cast<char*>(recv_msg.data()), recv_msg.size());
         if (msg_str == "STOP" && my_rank != 0) {
             signal_sender.send(recv_msg, zmq::send_flags::dontwait);
@@ -22080,6 +22087,10 @@ void llama_free_sockets(struct llama_context * ctx, char ** msg) {
         delete[] *msg;  // clean up the old message if any
         *msg = new char[msg_str.size() + 1];
         std::strcpy(*msg, msg_str.c_str());
+    } else {
+        delete[] *msg;
+        *msg = new char[8];
+        std::strcpy(*msg, "TIMEOUT");
     }
 }
 

@@ -57,6 +57,13 @@ Keep model files outside the repo (e.g. `/home/evm/Downloads/prima.cpp/`);
 - Default (llama / qwen2 arch): Qwen2.5-0.5B-Instruct Q4_K_M.
 - For a new architecture, take the smallest available model in Q4_K_M
   (e.g. Qwen3-0.6B Q4_K_M, Gemma3-1B Q4_K_M).
+- Real rwkv6qwen2 (validated): `QRWKV6-7B-Instruct.Q4_K_M.gguf`
+  (recursal/QRWKV6-7B-Instruct via mradermacher, 5.3 GB,
+  `/home/evm/Downloads/prima.cpp/`). Loads in world-1/2, coherent
+  generation. **On the RX 550 use `-ngl 8`** — `-ngl 99` needs ~4.3 GB
+  VRAM and fails (`unable to allocate buffer`); the fork does not
+  spill to host memory.
+- Synthetic rwkv6qwen2 for CI-ish checks: `gen_synthetic_gguf.py`.
 Do not test with larger models.
 
 ## Key commands
@@ -159,19 +166,49 @@ so keep a reference clone to consult instead of guessing:
 - **`llama-simple` is broken in the fork** for every architecture
   (pre-existing: `init_tokenizer` never called → GGML_ABORT). Use
   `llama-eval-callback`/`llama-cli` for validation.
+- **Cross-version numeric noise floor.** The fork's graph and math for
+  rwkv6qwen2 are identical to upstream v1.2.0 (verified by code diff,
+  incl. the `last_norm_att → k_l` fix from PR #11445), but the ggml
+  kernels differ (fork = Nov-2024 snapshot: scalar single-threaded GLA,
+  older Q4_K dot kernels; upstream = AVX2/AVX512 FMA + multi-threaded).
+  Consequences on the real 7B: per-op logits match to layers 0–1, first
+  diff at `ffn_gate-2` (~0.017), `result_output` diff ~0.10. PPL over a
+  512-token chunk: fork 15.70 vs upstream 15.13 (+3.7%) — the recurrent
+  state accumulates kernel rounding differences, unlike feed-forward
+  models. Greedy: 2 of 3 short prompts byte-identical, the third
+  diverges at a near-tie (`. ` vs `, `) and stays coherent. **Strict
+  numeric comparisons must stay within the fork** (world-1 vs world-2,
+  GPU vs CPU — those agree bit-exactly on PPL); never compare logits
+  against upstream beyond smoke-level.
+- **`llama-completion` needs `-no-cnv`** for raw-completion comparisons:
+  without it, upstream applies the GGUF's chat template (user/assistant
+  wrapping) whenever the model ships a `chat_template`, silently changing
+  the prompt (bit us with Qwen2.5/QRWKV GGUFs).
+- **`llama-server` segfaults on SIGTERM/SIGINT shutdown (exit 139)** —
+  pre-existing, fork-wide (all models, world-1 too), happens in teardown
+  after requests are served. Not investigated yet; see TODO.md.
 - **World-2 auto works for rwkv6qwen2** (was: profiler crash). Three
   fixes: `llama_model_n_flops` handles `LLM_ARCH_RWKV6QWEN2` and its
   `time_mix_*`/`channel_mix_*` tensor names; `device_mem_copy` skips
   the memcpy benchmark for recurrent models; `assign_layers_to_device`
   treats a missing KV cache (`n_embd_k/v_gqa == 0`) as zero KV memory
-  instead of erroring out. Note: auto-schedule on a single localhost
-  GPU still distorts metrics (master wins, worker exits as a weak
-  device) — a testing artifact, not a bug.
+  instead of erroring out. On the real 7B the auto-scheduler splits
+  layers across both ranks (14/14, window 14) and generation completes
+  end-to-end; on the tiny synthetic model the localhost metrics distort
+  and the worker exits as a weak device — a testing artifact, not a bug.
 - **World-2 `llama-server` works** (was: master's decode blocked
   forever). `examples/server/server.cpp` now runs a worker loop on
   non-master ranks (`llama_decode` with an empty batch + the
   `llama_free_sockets` STOP thread, mirroring examples/main/main.cpp)
-  and only the master rank binds the HTTP port.
+  and only the master rank binds the HTTP port. Worker-loop semantics:
+  a **single** failed empty-batch decode is benign (recv timeout while
+  the master processes a long prompt) — only a streak of 600 consecutive
+  failures (~10 min) is treated as a dead master; `llama_free_sockets`
+  polls with a 5 s timeout and returns "TIMEOUT" (never a fake "STOP"),
+  and both `server.cpp` and `main.cpp` keep re-polling in their signal
+  threads until a real "STOP" or loop exit. Verified on the real 7B:
+  SIGINT master → worker exits immediately via STOP; `kill -9` master →
+  worker self-terminates after the failure streak.
 - **`Vcur` must stay 2D** `{n_embd_v_gqa, n_tokens}` when passed into
   `llm_build_kv_store`: the fork's (old-upstream-era) non-FA path does
   `ggml_transpose` + `ggml_cpy` into a 2D view, and a 3D `Vcur`

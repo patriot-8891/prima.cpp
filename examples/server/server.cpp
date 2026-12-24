@@ -3598,17 +3598,43 @@ int main(int argc, char ** argv) {
                 __func__, params.rank, params.n_world);
 
         char * stop_signal = nullptr;
-        std::thread signal_thread(llama_free_sockets, ctx_server.ctx, &stop_signal);
+        int decode_failures = 0;
+        std::atomic<bool> worker_done(false);
+        // Keep polling for the master's STOP signal until it arrives or the
+        // decode loop below finishes (dead-master case, bounded by 5 s poll
+        // granularity so join() never hangs).
+        std::thread signal_thread([&]() {
+            while (!worker_done.load()) {
+                llama_free_sockets(ctx_server.ctx, &stop_signal);
+                if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+                    return;
+                }
+            }
+        });
 
         while (true) {
             // empty batch: the real batch arrives from the master via
-            // llama_recv_meta inside llama_decode
-            llama_decode(ctx_server.ctx, llama_batch_get_one(nullptr, 0, 0, 0));
+            // llama_recv_meta inside llama_decode. A single non-zero return
+            // can be a benign recv timeout while the master is still busy
+            // (e.g. processing a long prompt), so only treat a long
+            // *consecutive* failure streak as a dead master and exit —
+            // otherwise this rank would spin forever after the master is
+            // SIGKILLed.
+            if (llama_decode(ctx_server.ctx, llama_batch_get_one(nullptr, 0, 0, 0)) != 0) {
+                if (++decode_failures >= 600) {
+                    LOG_INF("%s: worker decode failed %d times in a row, master is gone, exiting\n",
+                            __func__, decode_failures);
+                    break;
+                }
+            } else {
+                decode_failures = 0;
+            }
             if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
                 break;
             }
         }
 
+        worker_done.store(true);
         if (signal_thread.joinable()) {
             signal_thread.join();
         }
