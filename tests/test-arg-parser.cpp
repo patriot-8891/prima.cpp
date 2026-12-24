@@ -68,8 +68,12 @@ int main(void) {
     argv = {"binary_name", "-sm", "hello"};
     assert(false == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_COMMON));
 
-    // non-existence arg in specific example (--draft cannot be used outside llama-speculative)
+    // non-existence arg in specific example (--draft is valid for the server in
+    // this fork, which runs speculative decoding; --prompt-cache is MAIN-only)
     argv = {"binary_name", "--draft", "123"};
+    assert(true == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_SERVER));
+
+    argv = {"binary_name", "--prompt-cache", "cache.bin"};
     assert(false == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_SERVER));
 
 
