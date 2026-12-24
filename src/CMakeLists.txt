@@ -20,6 +20,7 @@ add_library(llama
             llama-graph.h
             llama-model.cpp
             llama-model-loader.h
+            llama-quant.cpp
             models/llama.cpp
             models/qwen.cpp
             models/qwen2.cpp
