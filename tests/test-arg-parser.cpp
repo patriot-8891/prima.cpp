@@ -83,6 +83,14 @@ int main(void) {
     assert(true == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_COMMON));
     assert(params.model == "model_file.gguf");
 
+    // -r is --reverse-prompt (MAIN-only) since --rank dropped its short form
+    argv = {"binary_name", "-r", "STOP"};
+    assert(true == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_MAIN));
+    assert(!params.antiprompt.empty() && params.antiprompt.back() == "STOP");
+
+    argv = {"binary_name", "-r", "STOP"};
+    assert(false == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_COMMON));
+
     argv = {"binary_name", "-t", "1234"};
     assert(true == gpt_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_COMMON));
     assert(params.cpuparams.n_threads == 1234);
