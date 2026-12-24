@@ -180,10 +180,11 @@ intermixed with the fork's distributed code.
   into "SSE4.2 baseline + runtime AVX2".
 - [ ] **Stage 4**: Makefile hygiene — the fork's Makefile lists objects and
   dependencies by hand; add `-MMD -MP` + `-include $(OBJ:.o=.d)` (or
-  pattern rules) so new TUs are picked up automatically; CMake now builds
-  `libllama` with ZeroMQ (Stage 1a.1) but is still untested for
-  `GGML_VULKAN=ON` and for end-to-end distributed runs — decide whether to
-  maintain it or to delete the `src/CMakeLists.txt` claim of support.
+  pattern rules) so new TUs are picked up automatically; the full CMake
+  build now passes on a clean CPU tree (all targets, fork-fixes), but is
+  still untested for `GGML_VULKAN=ON` and for end-to-end distributed runs
+  — decide whether to maintain it or to delete the `src/CMakeLists.txt`
+  claim of support.
 - [ ] **Public header leak**: `include/llama.h` does `#include "profiler.h"`
   (a `common/` header, which itself includes `llama.h`) — every consumer of
   `libllama` needs `common/` on the include path, and it forced a CMake
@@ -196,7 +197,11 @@ intermixed with the fork's distributed code.
   compiles and links. The real fix above remains open.
 
 - [ ] Do not mix this branch with the STOP/segfault fixes above; merge to
-  `research` only after the smoke set in AGENTS.md passes.
+  `research` only after the smoke set in AGENTS.md passes. On `fork-fixes`
+  the local set passed (world1, world2-local, server) plus
+  `tests/test-layer-window` / `test-c` / `test-arg-parser` (Makefile and
+  CMake); the cross-machine runs (`SRV1_SSH`) were skipped — no access to
+  srv1.
 
 ## Fork survey — sibling forks of OpenCPIL/prima.cpp (2026-12-24)
 

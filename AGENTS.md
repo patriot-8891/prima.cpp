@@ -156,15 +156,16 @@ this is a personal fork; do **not** open PRs to upstream.
   Verified: portable `llama-cli` has 0 AVX instructions, native has ~28k.
 - **IMPORTANT:** toggling `GGML_VULKAN` requires `make clean` first —
   stale objects cause link errors (`undefined reference to ggml_backend_vk_*`).
-- **CMake is not the tested path.** The fork's `src/CMakeLists.txt` was broken
-  (a duplicated, dangling file list after the closing paren of `add_library`),
-  which made `cmake` fail at configure time; it also lacked
-  `network-utils.cpp` and never linked ZeroMQ. All three are fixed:
-  `cmake -B build-cmake && cmake --build build-cmake --target llama` produces
-  `libllama.so` with `llama_init_sockets` / `llama_send_meta` and a real
-  `libzmq.so.5` dependency (found via pkg-config). But **no `--world > 1`
-  run has ever been validated through CMake**, and `GGML_VULKAN=ON` there is
-  untested — use the Makefile for anything distributed.
+- **CMake builds every target on a clean CPU tree** (restored on
+  `fork-fixes`): `cmake -B build-cmake && cmake --build build-cmake`
+  completes with all binaries including llava; `libllama.so` links
+  `llama_init_sockets` / `llama_send_meta` with a real `libzmq.so.5`
+  dependency (found via pkg-config). Fixes shipped there: `common/log.cpp`
+  inside `libllama` (binaries linking only against llama resolve
+  `gpt_log_*`), `CMAKE_CXX_STANDARD 11` pinned to match the Makefile
+  (gcc >= 16 defaults to gnu++20, where `u8"..."` no longer converts to
+  `std::string`). Still **never validated through CMake**: `--world > 1`
+  runs and `GGML_VULKAN=ON` — use the Makefile for anything distributed.
 - Binaries: `llama-cli`, `llama-server`, `profile-tool`.
 
 ## Validation before committing
