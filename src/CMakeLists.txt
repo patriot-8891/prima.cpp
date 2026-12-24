@@ -21,6 +21,7 @@ add_library(llama
             llama-model.cpp
             llama-model-loader.h
             llama-quant.cpp
+            llama-state.cpp
             models/llama.cpp
             models/qwen.cpp
             models/qwen2.cpp

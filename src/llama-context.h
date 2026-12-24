@@ -142,6 +142,25 @@ struct llama_context {
     zmq::context_t * sock_context  = nullptr;
     zmq::socket_t  * send_socket   = nullptr; 
     zmq::socket_t  * recv_socket   = nullptr; 
-    zmq::socket_t  * master_socket = nullptr; 
+    zmq::socket_t  * master_socket = nullptr;
     zmq::socket_t  * signal_socket = nullptr;
 };
+
+//
+// internal helpers shared by llama.cpp / llama-state.cpp / llama-context.cpp
+// (the definitions are still in llama.cpp, they will move with the
+// context/decode extraction)
+//
+
+// output buffers (llama.cpp)
+size_t llama_output_reserve(llama_context & lctx, size_t n_outputs);
+void   llama_output_reorder(struct llama_context * ctx);
+
+// kv-cache free helpers (llama.cpp), the struct lives in llama-kv-cache.h
+bool llama_kv_cache_find_slot(struct llama_kv_cache & cache, const struct llama_ubatch & batch);
+bool llama_kv_cache_seq_rm(
+        struct llama_kv_cache & cache,
+                llama_seq_id     seq_id,
+                    llama_pos     p0,
+                    llama_pos     p1);
+void llama_kv_cache_clear(struct llama_kv_cache & cache);

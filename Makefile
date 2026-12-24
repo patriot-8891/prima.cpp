@@ -964,6 +964,7 @@ OBJ_LLAMA = \
 	src/llama-graph.o \
 	src/llama-model.o \
 	src/llama-quant.o \
+	src/llama-state.o \
 	src/llama-vocab.o \
 	src/llama-grammar.o \
 	src/llama-sampling.o \
@@ -1223,6 +1224,18 @@ src/llama-quant.o: \
 	src/llama-vocab.h \
 	include/llama.h \
 	ggml/include/ggml.h
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+src/llama-state.o: \
+	src/llama-state.cpp \
+	src/llama-context.h \
+	src/llama-impl.h \
+	src/llama-kv-cache.h \
+	src/llama-model.h \
+	src/llama-vocab.h \
+	include/llama.h \
+	ggml/include/ggml.h \
+	ggml/include/ggml-backend.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # the model builders only need the graph layer + the headers it pulls in
