@@ -5,20 +5,35 @@ Guidance for AI coding agents working on this fork of prima.cpp.
 ## Project
 
 prima.cpp is a distributed implementation of llama.cpp (layer-window
-pipelining across devices). This fork adds **experimental Vulkan GPU
-support** (AMD/Intel via RADV/ANV): profiler metrics, auto-scheduling,
-distributed mode. Upstream: https://github.com/OpenCPIL/prima.cpp —
+pipelining across devices). This fork adds, on top of upstream:
+- **experimental Vulkan GPU support** (AMD/Intel via RADV/ANV): backend
+  registration, profiler metrics (FLOPs/VRAM bandwidth), auto-scheduling
+  and distributed mode with Vulkan devices;
+- **windowed (distributed) support for more architectures**: Qwen (v1),
+  Qwen2MoE, Qwen3 / Qwen3MoE, RWKV6-Qwen2 (`rwkv6qwen2`, incl. the real
+  QRWKV6-7B model);
+- **profiler / auto-scheduler support for recurrent architectures**
+  (flops model, KV-less memory accounting, memcpy-bench skip);
+- **worker-loop robustness** (SIGKILL-master self-exit, STOP-timeout
+  polling, signal-thread re-polling in `server.cpp`/`main.cpp`);
+- **`make PORTABLE=1`** (x86-64-v2) builds for pre-AVX2 hosts;
+- **cross-machine validation** (two physical machines, world-2/world-3
+  manual mode, `llama-server` over the network).
+Upstream: https://github.com/OpenCPIL/prima.cpp —
 this is a personal fork; do **not** open PRs to upstream.
 
 ## Branches & workflow
 
 - `main` — read-only mirror of upstream; never commit to it
   (fast-forward from `upstream/main`).
-- `vulkan` — the fork's integration branch with the current validated progress.
+- `research` — the fork's integration branch with the current validated
+  progress (renamed from `vulkan` 2026-12-24: the branch now covers much
+  more than Vulkan; run `git fetch --prune` to drop the stale
+  `origin/vulkan` ref).
 - Every new task gets a branch forked from the fork's own progress,
-  **not** from `main`: `git checkout -b <topic> vulkan` (e.g. `qwen3`,
+  **not** from `main`: `git checkout -b <topic> research` (e.g. `qwen3`,
   `gemma3`). Once validated, merge/fast-forward the topic branch
-  back into `vulkan`.
+  back into `research`.
 - Remote layout: `origin` = fork (git@github.com:patriot-8891/prima.cpp.git),
   `upstream` = OpenCPIL/prima.cpp (fetch only).
 - Work happens in Plan/Act modes:
@@ -254,8 +269,8 @@ so keep a reference clone to consult instead of guessing:
 ## Conventions
 
 - Commit style: short imperative subject, optional body; logical commits.
-- New work on `<topic>` branches forked from `vulkan`; merge into
-  `vulkan` after validation.
+- New work on `<topic>` branches forked from `research`; merge into
+  `research` after validation.
 - No PRs to upstream; Containerfiles live outside the repo (not versioned).
 - Before committing: build both CPU-only and Vulkan, and run
   world 1, world 2 auto, manual `-lw`, and a server smoke test.
