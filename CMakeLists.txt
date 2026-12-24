@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.14) # for add_link_options and implicit target 
 project("llama.cpp" C CXX)
 include(CheckIncludeFileCXX)
 
+# The Makefile build compiles everything with -std=c++11; pin the same
+# standard here so CMake-built targets don't drift onto the compiler default
+# (gcc >= 16 defaults to gnu++20, where u8"..." literals become char8_t and
+# no longer convert to std::string — e.g. tests/test-chat-template.cpp).
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED true)
+
 #set(CMAKE_WARN_DEPRECATED YES)
 set(CMAKE_WARN_UNUSED_CLI YES)
 

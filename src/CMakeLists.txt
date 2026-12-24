@@ -35,6 +35,7 @@ add_library(llama
             llama-dist.cpp
             network-utils.cpp
             ../common/profiler.cpp
+            ../common/log.cpp
             llama-vocab.cpp
             llama-grammar.cpp
             llama-sampling.cpp
@@ -44,7 +45,10 @@ add_library(llama
             )
 
 # the fork's public include/llama.h includes common/profiler.h (see AGENTS.md
-# gotchas), so the llama target needs common/ on its include path
+# gotchas), so the llama target needs common/ on its include path;
+# profiler.cpp (and thus libllama) uses gpt_log_* from common/log.cpp, which
+# is shipped inside libllama so binaries that link only against llama
+# (llama-quantize-stats, test-c) resolve those symbols
 target_include_directories(llama PUBLIC . ../include ../common)
 target_compile_features   (llama PUBLIC cxx_std_11) # don't bump
 
