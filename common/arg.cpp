@@ -684,7 +684,7 @@ gpt_params_context gpt_params_parser_init(gpt_params & params, llama_example ex,
         }
     ).set_env("LLAMA_ARG_N_WORLD"));
     add_opt(llama_arg(
-        {"-r", "--rank", "--my-rank"}, "N",
+        {"--rank", "--my-rank"}, "N",
         format("my rank for distributed inference (default: %d)", params.rank),
         [](gpt_params & params, int value) {
             params.rank = value;

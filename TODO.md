@@ -194,11 +194,6 @@ intermixed with the fork's distributed code.
   (`#ifdef __cplusplus` around `profiler.h`, `enum NodeType *`, C++-only
   `llama_model_compute_buf_size`/`llama_decode` default arg) — `test-c.c`
   compiles and links. The real fix above remains open.
-- [ ] **`-r` argument conflict**: `common/arg.cpp` registers `-r` twice with
-  different handlers (`--rank/--my-rank` at :687 and `--reverse-prompt` at
-  :969); `gpt_params_parse` hits "found different handlers for the same
-  argument: -r" — `tests/test-arg-parser` fails at runtime (it now builds,
-  see fork-fixes). Pre-existing, found while restoring the CMake build.
 
 - [ ] Do not mix this branch with the STOP/segfault fixes above; merge to
   `research` only after the smoke set in AGENTS.md passes.
