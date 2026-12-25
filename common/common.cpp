@@ -4,6 +4,7 @@
 
 #include "common.h"
 #include "log.h"
+#include "profiler.h" // device_info / gpu_support (no longer pulled in by llama.h)
 // Change JSON_ASSERT from assert() to GGML_ASSERT:
 #define JSON_ASSERT GGML_ASSERT
 #include "json.hpp"

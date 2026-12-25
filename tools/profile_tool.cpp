@@ -3,6 +3,7 @@
 #include "console.h"
 #include "log.h"
 #include "llama.h"
+#include "profiler.h" // device_info / device_print_props (no longer pulled in by llama.h)
 
 static void print_usage(int argc, char ** argv) {
     (void) argc;

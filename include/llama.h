@@ -4,17 +4,14 @@
 #include "ggml.h"
 #include "ggml-backend.h"
 
-#ifdef __cplusplus
-// profiler.h includes llama.h back, so this works only in C++ TUs. In C
-// the structs it needs are forward-declared below (see tests/test-c.c).
-#include "profiler.h"
-#else
+// Opaque structs from the profiler subsystem (common/profiler.h). llama.h
+// stays self-contained for C and C++ alike: these only appear behind
+// pointers, the definitions are pulled in by common.h / profiler.h.
 struct device_info;
 struct startup_args;
 struct model_flops;
 struct model_params;
 struct model_bytes;
-#endif
 struct llama_model_loader;
 
 
