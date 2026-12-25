@@ -597,6 +597,19 @@ struct llama_model_loader {
             case GGUF_TYPE_INT32:   GGML_ASSERT(
                                             (std::is_same<T,  int32_t>::value) ||
                                             (std::is_same<T, uint32_t>::value));  break;
+            case GGUF_TYPE_BOOL:
+                // e.g. gemma3.attention.sliding_window_pattern (one bool per layer)
+                GGML_ASSERT((std::is_same<T,      bool>::value) ||
+                            (std::is_same<T,   uint8_t>::value) ||
+                            (std::is_same<T, uint32_t>::value));
+                {
+                    const uint8_t * src = (const uint8_t *) arr_info.data;
+                    result.resize(arr_info.length);
+                    for (size_t i = 0; i < arr_info.length; ++i) {
+                        result[i] = (T) src[i];
+                    }
+                }
+                return true;
             default:
                 throw std::runtime_error(format("%s is not a float32, int32 array", key.c_str()));
         }
@@ -626,6 +639,18 @@ struct llama_model_loader {
             case GGUF_TYPE_INT32:   GGML_ASSERT(
                                             (std::is_same<T,  int32_t>::value) ||
                                             (std::is_same<T, uint32_t>::value));  break;
+            case GGUF_TYPE_BOOL:
+                // e.g. gemma3.attention.sliding_window_pattern (one bool per layer)
+                GGML_ASSERT((std::is_same<T,      bool>::value) ||
+                            (std::is_same<T,   uint8_t>::value) ||
+                            (std::is_same<T, uint32_t>::value));
+                {
+                    const uint8_t * src = (const uint8_t *) arr_info.data;
+                    for (size_t i = 0; i < arr_info.length; ++i) {
+                        result[i] = (T) src[i];
+                    }
+                }
+                return true;
             default:
                 throw std::runtime_error(format("%s is not a float32, int32 array", key.c_str()));
         }

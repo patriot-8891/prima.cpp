@@ -46,6 +46,8 @@ struct llama_hparams {
     uint32_t n_layer;
     uint32_t n_rot;
     uint32_t n_swa = 0; // sliding window attention (SWA)
+    // per-layer SWA flag (for hybrid local/global attention patterns, e.g. gemma3)
+    std::array<uint32_t, LLAMA_MAX_LAYERS> is_swa_impl = {};
     uint32_t n_embd_head_k; // dimension of keys (d_k). d_q is assumed to be the same, but there are n_head q heads, and only n_head_kv k-v heads
     uint32_t n_embd_head_v; // dimension of values (d_v) aka n_embd_head
     uint32_t n_expert = 0;
@@ -80,6 +82,7 @@ struct llama_hparams {
 
     float    rope_attn_factor = 1.0f;
     float    rope_freq_base_train;
+    float    rope_freq_base_train_swa  = 10000.0f; // SWA layers may use a different rope base (gemma3)
     float    rope_freq_scale_train;
     uint32_t n_ctx_orig_yarn;
     float    rope_yarn_log_mul;
@@ -120,6 +123,7 @@ struct llama_hparams {
         if (this->n_layer       != other.n_layer)       return true;
         if (this->n_rot         != other.n_rot)         return true;
         if (this->n_swa         != other.n_swa)         return true;
+        if (this->is_swa_impl   != other.is_swa_impl)   return true;
         if (this->n_embd_head_k != other.n_embd_head_k) return true;
         if (this->n_embd_head_v != other.n_embd_head_v) return true;
         if (this->n_expert      != other.n_expert)      return true;
@@ -160,6 +164,7 @@ struct llama_hparams {
         if (!is_float_close(this->f_norm_rms_eps,        other.f_norm_rms_eps,        EPSILON)) return true;
         if (!is_float_close(this->rope_attn_factor,      other.rope_attn_factor,      EPSILON)) return true;
         if (!is_float_close(this->rope_freq_base_train,  other.rope_freq_base_train,  EPSILON)) return true;
+        if (!is_float_close(this->rope_freq_base_train_swa, other.rope_freq_base_train_swa, EPSILON)) return true;
         if (!is_float_close(this->rope_freq_scale_train, other.rope_freq_scale_train, EPSILON)) return true;
         if (!is_float_close(this->expert_weights_scale,  other.expert_weights_scale,  EPSILON)) return true;
         if (!is_float_close(this->rope_yarn_log_mul,     other.rope_yarn_log_mul,     EPSILON)) return true;
@@ -168,6 +173,32 @@ struct llama_hparams {
         if (!is_float_close(this->f_attention_scale,     other.f_attention_scale,     EPSILON)) return true;
 
         return false;
+    }
+
+    // if is_swa_impl[il] == 1, then layer il uses sliding window attention;
+    // by default, all layers are dense
+    // ref: upstream llama.cpp llama_hparams::set_swa_pattern()
+    //   dense_first == false: layers il % n_pattern < n_pattern - 1 are SWA
+    //     (gemma3 pattern 6: 5 local + 1 global per block)
+    //   dense_first == true:  layers il % n_pattern != 0 are SWA
+    void set_swa_pattern(uint32_t n_pattern, bool dense_first = false) {
+        if (dense_first) {
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                is_swa_impl[il] = n_pattern == 0 || (il % n_pattern != 0);
+            }
+        } else {
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                is_swa_impl[il] = n_pattern == 0 || (il % n_pattern < (n_pattern - 1));
+            }
+        }
+
+        for (uint32_t il = n_layer; il < LLAMA_MAX_LAYERS; ++il) {
+            is_swa_impl[il] = false;
+        }
+    }
+
+    bool is_swa(uint32_t il) const {
+        return is_swa_impl[il] != 0;
     }
 
     uint32_t n_head(uint32_t il = 0) const {

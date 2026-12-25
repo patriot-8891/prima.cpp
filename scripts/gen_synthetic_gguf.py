@@ -2,7 +2,7 @@
 """Generate tiny synthetic GGUF models for validating prima.cpp arch support.
 
 Usage: python3 gen_synthetic_gguf.py <arch> <out.gguf>
-Supported archs: qwen3moe, qwen3, qwen2, qwen2moe, qwen
+Supported archs: qwen3moe, qwen3, qwen2, qwen2moe, qwen, rwkv6qwen2, gemma3
 
 Uses only numpy + the repo's gguf-py (torch-free). Weights are small random
 values; tokenizer is a byte-level BPE (256 byte tokens, no merges) with the
@@ -49,7 +49,7 @@ def rnd(shape, scale=0.02):
     return (np.random.default_rng(42).standard_normal(shape) * scale).astype(np.float32)
 
 
-def write_model(out, arch, h, tensors, embd_f16=False):
+def write_model(out, arch, h, tensors, embd_f16=False, extra_kv=None):
     w = gguf.GGUFWriter(out, arch)
     w.add_name(f'synthetic-{arch}')
     w.add_file_type(gguf.LlamaFileType.MOSTLY_F16)
@@ -62,7 +62,7 @@ def write_model(out, arch, h, tensors, embd_f16=False):
     w.add_key_length(h['head_dim'])
     w.add_value_length(h['head_dim'])
     w.add_feed_forward_length(h.get('n_ff', 64))
-    w.add_rope_freq_base(10000.0)
+    w.add_rope_freq_base(h.get('freq_base', 10000.0))
     w.add_rope_dimension_count(h['head_dim'])
     w.add_layer_norm_rms_eps(1e-6)
     if h.get('n_expert'):
@@ -71,6 +71,17 @@ def write_model(out, arch, h, tensors, embd_f16=False):
         w.add_expert_feed_forward_length(h['n_ff_exp'])
     if h.get('n_ff_shexp'):
         w.add_expert_shared_feed_forward_length(h['n_ff_shexp'])
+    # arch-specific raw KV overrides, e.g. ('gemma3.rope.freq_base_swa', 10000.0)
+    for key, val in (extra_kv or []):
+        if isinstance(val, bool):
+            w.add_bool(key, val)
+        elif isinstance(val, list):
+            w.add_array(key, val)
+        elif isinstance(val, float):
+            w.add_float32(key, val)
+        else:
+            w.add_uint32(key, val)
+
 
     # tokenizer: byte-level BPE, no merges, qwen2 pre-tokenizer
     toks = byte_tokens() + ['<|im_end|>', '<|endoftext|>']
@@ -272,6 +283,46 @@ def gen_rwkv6qwen2(out, embd_f16=False):
     print(f'wrote {out}: {len(t)} tensors')
 
 
+def gen_gemma3(out, embd_f16=False):
+    # 6 layers so that the pattern-6 (5 local + 1 global) hybrid SWA is
+    # exercised: layers 0..4 use the sliding window, layer 5 is global.
+    # Mirrors the real gemma3 GGUF: norm weights carry the +1.0 Gemma3RMSNorm
+    # shift baked in by the conversion, SWA layers use their own rope base.
+    h = dict(n_layer=6, n_embd=64, n_head=8, n_head_kv=2, head_dim=8, n_ff=128,
+             freq_base=1000000.0)
+    E, HKV, D = h['n_embd'], h['n_head_kv'], h['head_dim']
+    # Gemma3RMSNorm: conversion adds 1.0 to every *.norm.weight value
+    def nrnd(shape):
+        return rnd(shape, 0.1) + 1.0
+    t = [('token_embd.weight', rnd((258, E))),
+         ('output_norm.weight', nrnd((E,))),
+         ('output.weight', rnd((258, E)))]
+    for i in range(h['n_layer']):
+        t += [
+            (f'blk.{i}.attn_norm.weight', nrnd((E,))),
+            (f'blk.{i}.attn_q.weight', rnd((h['n_head'] * D, E))),
+            (f'blk.{i}.attn_k.weight', rnd((HKV * D, E))),
+            (f'blk.{i}.attn_v.weight', rnd((HKV * D, E))),
+            (f'blk.{i}.attn_output.weight', rnd((E, h['n_head'] * D))),
+            (f'blk.{i}.attn_q_norm.weight', nrnd((D,))),
+            (f'blk.{i}.attn_k_norm.weight', nrnd((D,))),
+            (f'blk.{i}.post_attention_norm.weight', nrnd((E,))),
+            (f'blk.{i}.ffn_norm.weight', nrnd((E,))),
+            (f'blk.{i}.ffn_gate.weight', rnd((h['n_ff'], E))),
+            (f'blk.{i}.ffn_down.weight', rnd((E, h['n_ff']))),
+            (f'blk.{i}.ffn_up.weight', rnd((h['n_ff'], E))),
+            (f'blk.{i}.post_ffw_norm.weight', nrnd((E,))),
+        ]
+    extra_kv = [
+        ('gemma3.attention.sliding_window', 32),
+        # one bool per layer: True = sliding attention (upstream conversion writes
+        # the layer_types array; layers 0..4 are local, layer 5 is global)
+        ('gemma3.attention.sliding_window_pattern', [True] * 5 + [False]),
+        ('gemma3.rope.freq_base_swa', 10000.0),
+    ]
+    write_model(out, 'gemma3', h, t, embd_f16, extra_kv)
+
+
 def main():
     arch, out = sys.argv[1], sys.argv[2]
     embd_f16 = '--f16-embd' in sys.argv[3:]
@@ -287,6 +338,8 @@ def main():
         gen_qwen(out, embd_f16)
     elif arch == 'rwkv6qwen2':
         gen_rwkv6qwen2(out, embd_f16)
+    elif arch == 'gemma3':
+        gen_gemma3(out, embd_f16)
     else:
         raise SystemExit(f'unsupported arch: {arch}')
 

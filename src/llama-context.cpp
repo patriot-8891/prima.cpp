@@ -774,7 +774,7 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
 
     llm.init();
 
-    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2) && "this model is currently not supported.\n");
+    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3) && "this model is currently not supported.\n");
 
     switch (model.arch) {
         case LLM_ARCH_LLAMA:
@@ -884,6 +884,10 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
         case LLM_ARCH_GEMMA2:
             {
                 result.push_back(llm.build_gemma2());
+            } break;
+        case LLM_ARCH_GEMMA3:
+            {
+                result = llm.build_gemma3();
             } break;
         case LLM_ARCH_STARCODER2:
             {
@@ -1149,12 +1153,14 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
             float * data     = nullptr;
             float * data_swa = nullptr;
 
-            if (lctx.inp_KQ_mask) {
+            // NOTE: the inp tensors may exist but not be allocated when none
+            // of the layers owned by this rank uses them (windowed world>1)
+            if (lctx.inp_KQ_mask && lctx.inp_KQ_mask->buffer) {
                 GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_KQ_mask->buffer));
                 data = (float *) lctx.inp_KQ_mask->data;
             }
 
-            if (lctx.inp_KQ_mask_swa) {
+            if (lctx.inp_KQ_mask_swa && lctx.inp_KQ_mask_swa->buffer) {
                 GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_KQ_mask_swa->buffer));
                 data_swa = (float *) lctx.inp_KQ_mask_swa->data;
             }

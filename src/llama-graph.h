@@ -355,6 +355,10 @@ struct llm_build_context {
     // (routed experts + sigmoid-gated shared expert).
     std::vector<ggml_cgraph *> build_qwen2moe();
 
+    // Gemma3: windowed variant modeled on build_qwen3() with QK-norm,
+    // post-norms, GELU FFN and hybrid local/global (SWA) attention.
+    std::vector<ggml_cgraph *> build_gemma3();
+
     struct ggml_cgraph * build_phi2();
 
     struct ggml_cgraph * build_phi3();

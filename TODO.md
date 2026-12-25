@@ -5,6 +5,24 @@ Open follow-ups for the `research` branch (fork of
 context/conventions live in `AGENTS.md`; user-facing fork summary in
 `README.md` ("Fork notes").
 
+## Model support backlog
+
+See `docs/model-support.md` for the full arch matrix and the per-arch
+porting checklist. Short version:
+
+- [x] **gemma3** — ported with world>1 support (hybrid SWA pattern 6,
+  QK-norm, post-norms, optional final softcap). Validated: synthetic GGUF
+  world1 == `/usr/bin/llama-cli` reference; real `gemma-3-270m-it` Q4_K_M
+  world1 == reference ("The capital of France is Paris."), world2-local OK.
+- [ ] **qwen35 / qwen35moe** (P0) — needs new ggml ops: `softplus`, `fill`,
+  `set_rows`, `gated_delta_net_ext`, MROPE (`ggml_rope_multi`). Scalar-first
+  CPU impls (PORTABLE=1 / srv1 SSE4.2). Recurrent-state handling per
+  rwkv6qwen2 pattern; extend profiler/auto-scheduler.
+- [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
+  design decision (see docs/model-support.md) before starting.
+- [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek
+  family, …) — see docs.
+
 ## Known defects (FIXME)
 
 - [x] **`llama-server` segfault/abort on SIGTERM/SIGINT shutdown (world-1,

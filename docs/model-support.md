@@ -1,0 +1,76 @@
+# Model support matrix
+
+Status of llama.cpp architectures in prima.cpp. Every ported arch MUST have
+world>1 (distributed) support — that is the point of the fork.
+
+Sources: upstream `llama.cpp-upstream/src/models/*.cpp` (v1.2.0), fork's
+windowed pattern is `src/models/qwen3.cpp` / `rwkv6qwen2.cpp`.
+
+Legend:
+- **P0** — next to port; **P1** — popular, worth doing; **P2** — niche;
+  **P3/skip** — multimodal/embedding/TTS, low value for the fork.
+- *ggml ops* — new CPU ops the port needs (beyond what the fork has).
+- *LOC* — upstream model-file lines (rough porting effort).
+
+## Ported
+
+| Arch | Fork status | World>1 | Notes |
+|---|---|---|---|
+| llama / refact / minicpm / granite(x) | ✅ | ✅ | |
+| qwen / qwen2 / qwen2moe / qwen3 / qwen3moe | ✅ | ✅ | |
+| rwkv6qwen2 | ✅ | ✅ | recurrent reference pattern |
+| **gemma3** | ✅ (this branch) | ✅ | hybrid SWA (pattern 6), QK-norm, post-norms, optional final softcap; `LLM_KV_ROPE_FREQ_BASE_SWA`, `LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN` (bool array or scalar) |
+
+## Missing (135)
+
+### P0 — next sessions
+| Arch | LOC | New ggml ops | Test model | Notes |
+|---|---|---|---|---|
+| qwen35 | 706 | `softplus`, `fill`, `set_rows`, `gated_delta_net_ext`, mrope (`rope_multi`) | HF `Qwen/Qwen3.5` (or synthetic) | hybrid: `is_recr_impl` + `full_attention_interval=4`; Q-gate joint projector; MTP layer (skip when not loading). Recurrent-state sizing via `n_embd_k_s()/n_embd_v_s()`; extend profiler/auto-scheduler recurrent support from rwkv6qwen2 |
+| qwen35moe | ~800 | same as qwen35 | synthetic | qwen35 + MoE FFN |
+
+### P1
+| Arch | LOC | New ggml ops | Test model | Notes |
+|---|---|---|---|---|
+| gemma4 | 692 | none | synthetic + HF gemma-3n-…? | `is_swa_impl` from array, per-layer head dims (`n_embd_head_k_swa/v_swa`), `attention_k_eq_v`, PLE tensors, MoE variant. **Open design question (world>1): shared KV layers (E2B: 20 shared)** — options: (a) non-shared-KV models first (12B, 26B-A4B), (b) pin source+consumer layers to the same rank, (c) cross-rank KV transfer. Decide in plan mode before starting |
+| gemma3n | — | altup/laurel ops | skip unless asked | audio/vision; heavy |
+| glm4 / glm4moe | ~400/500 | none | THUDM/glm-4-9b | close to qwen2/qwen2moe |
+| olmo2 | ~300 | none | allenai/OLMo-2-7B | plain dense, qk-norm |
+| exaone4 | ~350 | none | LGAI EXAONE-4 | SWA hybrid |
+| smollm3 | ~350 | none | HuggingFaceTB/SmolLM3 | NoPE + partial rope |
+| mamba2 | ~400 | `ssm_*` v2 ops | synthetic | recurrent; reuse mamba dist pattern |
+| rwkv7 | ~450 | `ggml_wkv7` set | synthetic | recurrent |
+| granite_swa / granite_hybrid | ~400 | none | ibm-granite | SWA variants of granite |
+
+### P2 — longer tail
+deepseek (v3-family: deepseek, deepseek2ocr, deepseek32, deepseek4, deepseek41 — MLA + MoE, big), dots1/dots3note, hunyuan_dense/moe, ernie4_5(+moe), minimax_01/m2/m3, kimi_k3/k31/kimi_linear, lfmlf2/lfm2moe/lfm3, mistral3/4, nemotron_h(+moe), jamba, falcon_h1, llada(+moe), apertus, seed_oss, bailingmoe family, step35, spark2_5, hy_v3/v4(+flash), mimo2, plamo2/3, deci, arcee, xing4_0, k2_horizon, ergo, beam, clef family, maple, muse_glimmer/spark, grovemoe, inchling/inkling2, limite, hrn_text (hrm_text), jaís2, maincoder/maion_coder/mellum/flint/kokkoro/raon1_mini/vllm_decision2/zaya1/pangu_embed/nanbeige/ricursive/plm/kolibri1/laguna/smallthinker/openai_moe/nomic_bert_moe/eurobert/neo_bert/jina_bert_v3/modern_bert/tts-семейство (qwen3tts, zonos3, pockettts, talkie, moshi, tiny_voca, wavtokenizer_dec, kokoro), vision (clip, cogvlm, qwen2vl/3vl/3vlmoe, hunyuan_vl), embeddings (llama_embed, gemma_embedding/2), draft/spec (eagle3, dflash), others.
+
+Most P2 text models are dense-and-simple once the windowed template is
+familiar (~200–500 LOC each, no new ggml ops). Multimodal/TTS families are
+P3/skip for this fork.
+
+## Porting checklist (per arch)
+
+1. `src/llama-arch.h/.cpp` — arch enum, name, KV keys, tensor-name table.
+2. `src/llama-hparams.h` — new fields (+ `operator!=`), pattern setters.
+3. `src/llama-model.h/.cpp` — `llm_load_hparams` branch, `llm_load_<arch>_tensors`
+   (windowed: `this_layer_is_mine` / `map_layer_to_local_id`), flops counter.
+4. `src/llama.cpp` — rope-type switch, profiler tensor switch (`llama_model_n_flops`),
+   world-1 loader switch; `src/llama-model.cpp` — world>1 loader switch.
+5. `src/llama-context.cpp` — assert list + graph dispatch (`result = llm.build_<arch>()`).
+6. `src/llama-graph.h` — `build_<arch>` decl; `src/models/<arch>.cpp` — the
+   windowed graph (subgraphs cut at layer-ownership boundaries; rank-0 embd +
+   `llm_build_backend_embd` for others; recurrent states in `kv_self.k_l/v_l`
+   via `llm_build_copy_mask_state`).
+   ⚠ The last node of the rank-0 input sub-graph must stay named `inp_embd`
+   and the last node of the output sub-graph `result_output` — the distributed
+   scheduler dispatches on those names.
+7. New ggml ops (if any): scalar-first CPU impl (PORTABLE=1 target: srv1
+   Celeron N3000, SSE4.2), register in op name/desc/compute switches,
+   `ggml_graph_compute` n_tasks, `ggml_op_can_inplace`; verify Vulkan sched
+   falls back to CPU (fork's ggml-vulkan aborts on unknown ops).
+8. `scripts/gen_synthetic_gguf.py` — `gen_<arch>()`; validation ladder:
+   `make GGML_VULKAN=1 -j8` → unit tests → synthetic world1-vs-reference
+   (`/usr/bin/llama-cli`) + world2-local + `tiny.sh` → real small model
+   world1/world2/world2-cross/server → `./scripts/smoke/all.sh` (+ SRV1_SSH
+   cross-machine) → docs → commit → ff-merge to `research` → push.
