@@ -228,8 +228,18 @@ intermixed with the fork's distributed code.
   `research` only after the smoke set in AGENTS.md passes. On `fork-fixes`
   the local set passed (world1, world2-local, server) plus
   `tests/test-layer-window` / `test-c` / `test-arg-parser` (Makefile and
-  CMake); the cross-machine runs (`SRV1_SSH`) were skipped — no access to
-  srv1.
+  CMake). Cross-machine re-validated 2026-12-25 on srv1 with the new wire
+  format (both ranks same build, `b5831c8`): `world2-cross` and
+  `world3-cross` OK — the scripted `--next` ring addresses were wrong
+  (master pointed at itself; fixed per the AGENTS.md manual commands).
+- [ ] Teardown topology messages can reach the next test's freshly bound
+  sockets (`GGML_ASSERT(msgs.size()==1)` in `llama-dist.cpp` when a dying
+  rank still sends while a new run binds the ring ports); `all.sh` now
+  SIGKILLs all llama processes between tests. A defensive drain of
+  unexpected multi-part messages at socket init in `llama-dist.cpp` would
+  make standalone scripts robust too. Also: worker ranks ignore SIGTERM
+  while parked in a blocking ZMQ recv (server.sh's old `kill` trap failed
+  silently) — needs a signal-thread check.
 
 ## Fork survey — sibling forks of OpenCPIL/prima.cpp (2026-12-24)
 

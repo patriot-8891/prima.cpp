@@ -23,7 +23,7 @@ sleep 4
 "$BIN/llama-server" -m "$MODEL" -c 256 --world 2 --rank 0 \
     --host 127.0.0.1 --port "$PORT" $NGL -lw "$LW" > "$LOGM" 2>&1 &
 master=$!
-trap 'kill $worker $master 2>/dev/null || true' EXIT
+trap 'pkill -9 -x llama-server 2>/dev/null || true' EXIT
 
 ok=''
 for _ in $(seq 1 30); do
