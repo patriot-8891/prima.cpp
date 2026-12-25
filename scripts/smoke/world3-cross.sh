@@ -13,7 +13,7 @@ SRV1_SSH=${SRV1_SSH:-root@172.16.29.5}
 SRV1_IP=${SRV1_IP:-172.16.29.5}
 SRV1_DIR=${SRV1_DIR:-/root/prima}
 SRV1_MODEL=${SRV1_MODEL:-qwen2.5-0.5b-instruct-q4_k_m.gguf}
-EXPECT='The capital of France is Paris. It is the largest city in'
+EXPECT=${EXPECT:-'The capital of France is Paris. It is the largest city in'}
 LOG1=${LOG1:-/tmp/smoke-world3-rank1.log}
 LOG0=${LOG0:-/tmp/smoke-world3-rank0.log}
 

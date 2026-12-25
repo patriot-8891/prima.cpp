@@ -1653,7 +1653,8 @@ void llama_model_n_flops(
         if (std::regex_match(tensor_name, match, blk_regex) && match.size() > 1) {
             std::string blk_suffix = match[1].str();
 
-            if (blk_suffix == "attn_norm.weight" || blk_suffix == "ffn_norm.weight") {
+            if (blk_suffix == "attn_norm.weight" || blk_suffix == "ffn_norm.weight" ||
+                blk_suffix == "post_attention_norm.weight" || blk_suffix == "post_ffw_norm.weight") {
                 count_n_flops (n_flops,  GGML_TYPE_F32, PROFILER_LAYER_BACKEND, 4 * n_embd + 1); // rms norm
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, n_embd); // norm weights
                 n_bytes->nb_attn_norm_w = std::max(n_bytes->nb_attn_norm_w, (int64_t)ggml_nbytes(cur));

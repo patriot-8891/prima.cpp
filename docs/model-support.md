@@ -19,7 +19,7 @@ Legend:
 | llama / refact / minicpm / granite(x) | ✅ | ✅ | |
 | qwen / qwen2 / qwen2moe / qwen3 / qwen3moe | ✅ | ✅ | |
 | rwkv6qwen2 | ✅ | ✅ | recurrent reference pattern |
-| **gemma3** | ✅ (this branch) | ✅ | hybrid SWA (pattern 6), QK-norm, post-norms, optional final softcap; `LLM_KV_ROPE_FREQ_BASE_SWA`, `LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN` (bool array or scalar) |
+| **gemma3** | ✅ | ✅ | hybrid SWA (pattern 6), QK-norm, post-norms, optional final softcap; `LLM_KV_ROPE_FREQ_BASE_SWA`, `LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN` (bool array or scalar). Validated: world1/world2-local (9,9 / 1,17 / 17,1) / world2-cross, Vulkan world1+world2, auto-scheduler (no `-lw`), == `/usr/bin/llama-completion` greedy output |
 
 ## Missing (135)
 
@@ -55,8 +55,12 @@ P3/skip for this fork.
 2. `src/llama-hparams.h` — new fields (+ `operator!=`), pattern setters.
 3. `src/llama-model.h/.cpp` — `llm_load_hparams` branch, `llm_load_<arch>_tensors`
    (windowed: `this_layer_is_mine` / `map_layer_to_local_id`), flops counter.
-4. `src/llama.cpp` — rope-type switch, profiler tensor switch (`llama_model_n_flops`),
-   world-1 loader switch; `src/llama-model.cpp` — world>1 loader switch.
+4. `src/llama.cpp` — rope-type switch, profiler tensor switch (`llama_model_n_flops`:
+   every new tensor name must be added there, otherwise the count stops at the
+   first unknown tensor ("Uncaught tensor") and the auto-scheduler gets an
+   incomplete flops estimate — bit us with gemma3's `post_attention_norm` /
+   `post_ffw_norm`), world-1 loader switch; `src/llama-model.cpp` — world>1
+   loader switch.
 5. `src/llama-context.cpp` — assert list + graph dispatch (`result = llm.build_<arch>()`).
 6. `src/llama-graph.h` — `build_<arch>` decl; `src/models/<arch>.cpp` — the
    windowed graph (subgraphs cut at layer-ownership boundaries; rank-0 embd +
@@ -67,10 +71,14 @@ P3/skip for this fork.
    scheduler dispatches on those names.
 7. New ggml ops (if any): scalar-first CPU impl (PORTABLE=1 target: srv1
    Celeron N3000, SSE4.2), register in op name/desc/compute switches,
-   `ggml_graph_compute` n_tasks, `ggml_op_can_inplace`; verify Vulkan sched
-   falls back to CPU (fork's ggml-vulkan aborts on unknown ops).
+   `ggml_graph_compute` n_tasks, `ggml_op_can_inplace`; Vulkan is safe: its
+   `supports_op` returns false for unknown ops → the sched falls back to CPU.
 8. `scripts/gen_synthetic_gguf.py` — `gen_<arch>()`; validation ladder:
    `make GGML_VULKAN=1 -j8` → unit tests → synthetic world1-vs-reference
-   (`/usr/bin/llama-cli`) + world2-local + `tiny.sh` → real small model
-   world1/world2/world2-cross/server → `./scripts/smoke/all.sh` (+ SRV1_SSH
-   cross-machine) → docs → commit → ff-merge to `research` → push.
+   (`/usr/bin/llama-completion`; llama-cli always runs in conversation mode
+   and applies the chat template) + world2-local + `tiny.sh` → real small
+   model world1/world2/world2-cross/server → `./scripts/smoke/all.sh`
+   (+ SRV1_SSH cross-machine) → docs → commit → ff-merge to `research` → push.
+   The smoke scripts' `EXPECT` is overridable via env for models whose greedy
+   output differs from the qwen2.5-0.5b reference (e.g. gemma3:
+   `EXPECT='The capital of France is Paris.'`).

@@ -57,6 +57,10 @@ keep it byte-identical.
 * keep the prompt, the model and the sampling temperature unchanged - other
   values still make the test meaningful, but they no longer compare against
   the recorded output
+* `EXPECT` (the asserted greedy continuation) is overridable via env for
+  models whose output differs from the qwen2.5-0.5b reference, e.g.
+  `EXPECT='The capital of France is Paris.' MODEL=../gemma-3-270m-it-Q4_K_M.gguf \
+   LW=9,9 ./scripts/smoke/world2-local.sh`
 * `tests/test-layer-window` covers the pure mapping functions without any
   model, device or socket: run it first, it fails in seconds
 * `tiny.sh` is the fast per-commit tier: it runs the public loader API

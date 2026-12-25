@@ -8,7 +8,7 @@ MODEL=${MODEL:-../qwen2.5-0.5b-instruct-q4_k_m.gguf}
 LW=${LW:-16,8}
 NGL=${NGL:--ngl 16}
 PORT=${PORT:-8082}
-EXPECT='Paris'
+EXPECT=${EXPECT:-'Paris'}
 LOGW=${LOGW:-/tmp/smoke-server-rank1.log}
 LOGM=${LOGM:-/tmp/smoke-server-rank0.log}
 

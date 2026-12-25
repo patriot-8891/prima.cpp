@@ -8,7 +8,7 @@ BIN=${BIN:-.}
 MODEL=${MODEL:-../qwen2.5-0.5b-instruct-q4_k_m.gguf}
 LW=${LW:-16,8}
 NGL=${NGL:--ngl 16}
-EXPECT='The capital of France is Paris. It is the largest city in'
+EXPECT=${EXPECT:-'The capital of France is Paris. It is the largest city in'}
 LOG1=${LOG1:-/tmp/smoke-world2-rank1.log}
 LOG0=${LOG0:-/tmp/smoke-world2-rank0.log}
 

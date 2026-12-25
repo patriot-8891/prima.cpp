@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 BIN=${BIN:-.}
 MODEL=${MODEL:-../qwen2.5-0.5b-instruct-q4_k_m.gguf}
 NGL=${NGL:--ngl 8}                       # RX 550: -ngl 99 does not fit in VRAM
-EXPECT='The capital of France is Paris. It is the largest city in'
+EXPECT=${EXPECT:-'The capital of France is Paris. It is the largest city in'}
 LOG=${LOG:-/tmp/smoke-world1.log}
 
 "$BIN/llama-cli" -m "$MODEL" -c 512 -n 16 --temp 0 \
