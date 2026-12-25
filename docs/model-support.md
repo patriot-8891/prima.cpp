@@ -20,7 +20,7 @@ Legend:
 | qwen / qwen2 / qwen2moe / qwen3 / qwen3moe | ✅ | ✅ | |
 | rwkv6qwen2 | ✅ | ✅ | recurrent reference pattern |
 | **gemma3** | ✅ | ✅ | hybrid SWA (pattern 6), QK-norm, post-norms, optional final softcap; `LLM_KV_ROPE_FREQ_BASE_SWA`, `LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN` (bool array or scalar). Validated: world1/world2-local (9,9 / 1,17 / 17,1) / world2-cross, Vulkan world1+world2, auto-scheduler (no `-lw`), == `/usr/bin/llama-completion` greedy output |
-| **qwen35** | ✅ | ✅ | hybrid gated delta net + full attention (`attention.recurrent_layers` / `full_attention_interval=4`), fused Q+gate projector with QK-norm, neox rope (mrope sections P2). Two KV caches: `kv_self` (attention layers) + `kv_recur` (conv/ssm state, F32, fixed cell per seq); state save/load not supported yet; MTP/nextn and rope_sections are P2. Validated on the synthetic hybrid fixture (`scripts/smoke/qwen35.sh`): world1 CPU/GPU == world2-local greedy tokens |
+| **qwen35** | ✅ | ✅ | hybrid gated delta net + full attention (`attention.recurrent_layers` / `full_attention_interval=4`), fused Q+gate projector with QK-norm, neox rope (mrope sections P2). Two KV caches: `kv_self` (attention layers) + `kv_recur` (conv/ssm state, F32, fixed cell per seq); state save/load supported (`scripts/smoke/qwen35-state.sh`, `tests/test-state-hybrid`); MTP/nextn and rope_sections are P2. Validated on the synthetic hybrid fixture (`scripts/smoke/qwen35.sh`): world1 CPU/GPU == world2-local greedy tokens |
 
 ## Missing (135)
 

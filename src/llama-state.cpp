@@ -118,12 +118,13 @@ struct llama_data_write {
 
     void write_kv_cache_data(const struct llama_context * ctx, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges) {
         const struct llama_kv_cache & kv_self = ctx->kv_self;
-        const struct llama_hparams & hparams = ctx->model.hparams;
 
         if (kv_self.hybrid) {
-            // TODO: support saving/restoring both caches of a hybrid model
-            GGML_ABORT("state save is not supported for hybrid recurrent/attention models (qwen35) yet");
+            write_kv_cache_data_hybrid(ctx, cell_ranges);
+            return;
         }
+
+        const struct llama_hparams & hparams = ctx->model.hparams;
 
         const uint32_t v_trans = kv_self.v_trans ? 1 : 0;
         const uint32_t n_layer = hparams.n_layer;
@@ -204,6 +205,143 @@ struct llama_data_write {
         }
     }
 
+    // hybrid (qwen35): kv_self holds only the attention layers, the slots of the
+    // recurrent cache are null here. Each layer is prefixed with a presence flag
+    // so the reader can skip the null ones. Row sizes are derived from the cache
+    // tensors themselves (n_embd_k_gqa for attention layers, no ssm state rows).
+    void write_kv_cache_data_hybrid(const struct llama_context * ctx, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges) {
+        const struct llama_kv_cache & kv_self = ctx->kv_self;
+        const struct llama_hparams & hparams = ctx->model.hparams;
+
+        const uint32_t v_trans = kv_self.v_trans ? 1 : 0;
+        const uint32_t n_layer = hparams.n_layer;
+
+        write(&v_trans, sizeof(v_trans));
+        write(&n_layer, sizeof(n_layer));
+
+        for (uint32_t il = 0; il < n_layer; ++il) {
+            const uint8_t has_k = kv_self.k_l[il] != nullptr;
+            write(&has_k, sizeof(has_k));
+            if (!has_k) continue;
+
+            const int32_t k_type_i = (int32_t)kv_self.k_l[il]->type;
+            const uint64_t k_size_row = ggml_row_size(kv_self.k_l[il]->type, kv_self.k_l[il]->ne[0] / kv_self.size);
+            write(&k_type_i, sizeof(k_type_i));
+            write(&k_size_row, sizeof(k_size_row));
+
+            for (const auto & range : cell_ranges) {
+                const size_t buf_size = (range.second - range.first) * k_size_row;
+                write_tensor_data(kv_self.k_l[il], range.first * k_size_row, buf_size);
+            }
+        }
+
+        if (!kv_self.v_trans) {
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                const uint8_t has_v = kv_self.v_l[il] != nullptr;
+                write(&has_v, sizeof(has_v));
+                if (!has_v) continue;
+
+                const int32_t v_type_i = (int32_t)kv_self.v_l[il]->type;
+                const uint64_t v_size_row = ggml_row_size(kv_self.v_l[il]->type, kv_self.v_l[il]->ne[0] / kv_self.size);
+                write(&v_type_i, sizeof(v_type_i));
+                write(&v_size_row, sizeof(v_size_row));
+
+                for (const auto & range : cell_ranges) {
+                    const size_t buf_size = (range.second - range.first) * v_size_row;
+                    write_tensor_data(kv_self.v_l[il], range.first * v_size_row, buf_size);
+                }
+            }
+        } else {
+            const uint32_t kv_size = kv_self.size;
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                const uint8_t has_v = kv_self.v_l[il] != nullptr;
+                write(&has_v, sizeof(has_v));
+                if (!has_v) continue;
+
+                const uint32_t n_embd_v_gqa = kv_self.v_l[il]->ne[0] / kv_size;
+                const int32_t v_type_i = (int32_t)kv_self.v_l[il]->type;
+                const uint32_t v_size_el = ggml_type_size(kv_self.v_l[il]->type);
+
+                write(&v_type_i, sizeof(v_type_i));
+                write(&v_size_el, sizeof(v_size_el));
+                write(&n_embd_v_gqa, sizeof(n_embd_v_gqa));
+
+                for (uint32_t j = 0; j < n_embd_v_gqa; ++j) {
+                    for (const auto & range : cell_ranges) {
+                        const size_t src_offset = (range.first + j * kv_size) * v_size_el;
+                        const size_t buf_size = (range.second - range.first) * v_size_el;
+                        write_tensor_data(kv_self.v_l[il], src_offset, buf_size);
+                    }
+                }
+            }
+        }
+    }
+
+    // hybrid (qwen35): the recurrent states (conv + ssm) of the second cache
+    // (ctx->kv_recur), one fixed-size state row per sequence cell
+    void write_kv_cache_recur(const struct llama_context * ctx, llama_seq_id seq_id = -1) {
+        const struct llama_kv_cache & kv = ctx->kv_recur;
+
+        std::vector<uint32_t> cells;
+        for (uint32_t i = 0; i < kv.size; ++i) {
+            const auto & cell = kv.cells[i];
+            if ((seq_id == -1 && !cell.is_empty()) || cell.has_seq_id(seq_id)) {
+                cells.push_back(i);
+            }
+        }
+
+        const uint32_t cell_count = cells.size();
+        write(&cell_count, sizeof(cell_count));
+
+        for (uint32_t i : cells) {
+            const auto & cell = kv.cells[i];
+            const llama_pos pos      = cell.pos;
+            const uint32_t n_seq_id = seq_id == -1 ? cell.seq_id.size() : 0;
+
+            write(&pos, sizeof(pos));
+            write(&n_seq_id, sizeof(n_seq_id));
+
+            if (n_seq_id) {
+                for (auto s : cell.seq_id) {
+                    write(&s, sizeof(s));
+                }
+            }
+        }
+
+        const uint32_t n_layer = ctx->model.hparams.n_layer;
+        write(&n_layer, sizeof(n_layer));
+
+        for (uint32_t il = 0; il < n_layer; ++il) {
+            const uint8_t has = kv.k_l[il] != nullptr;
+            write(&has, sizeof(has));
+            if (!has) continue;
+
+            const int32_t type_i = (int32_t)kv.k_l[il]->type;
+            const uint64_t row = ggml_row_size(kv.k_l[il]->type, kv.k_l[il]->ne[0] / kv.size);
+            write(&type_i, sizeof(type_i));
+            write(&row, sizeof(row));
+
+            for (uint32_t i : cells) {
+                write_tensor_data(kv.k_l[il], i * row, row);
+            }
+        }
+
+        for (uint32_t il = 0; il < n_layer; ++il) {
+            const uint8_t has = kv.v_l[il] != nullptr;
+            write(&has, sizeof(has));
+            if (!has) continue;
+
+            const int32_t type_i = (int32_t)kv.v_l[il]->type;
+            const uint64_t row = ggml_row_size(kv.v_l[il]->type, kv.v_l[il]->ne[0] / kv.size);
+            write(&type_i, sizeof(type_i));
+            write(&row, sizeof(row));
+
+            for (uint32_t i : cells) {
+                write_tensor_data(kv.v_l[il], i * row, row);
+            }
+        }
+    }
+
     void write_kv_cache(const struct llama_context * ctx, llama_seq_id seq_id = -1) {
         const struct llama_kv_cache & kv_self = ctx->kv_self;
         std::vector<std::pair<uint32_t, uint32_t>> cell_ranges; // ranges, from inclusive, to exclusive
@@ -241,6 +379,10 @@ struct llama_data_write {
 
         write_kv_cache_meta(kv_self, cell_ranges, seq_id);
         write_kv_cache_data(ctx, cell_ranges);
+
+        if (kv_self.hybrid) {
+            write_kv_cache_recur(ctx, seq_id);
+        }
     }
 };
 
@@ -432,13 +574,13 @@ struct llama_data_read {
     }
 
     bool read_kv_cache_data(struct llama_context * ctx, uint32_t cell_count) {
-        const struct llama_hparams & hparams = ctx->model.hparams;
         struct llama_kv_cache & kv_self = ctx->kv_self;
+
         if (kv_self.hybrid) {
-            // TODO: support saving/restoring both caches of a hybrid model
-            LLAMA_LOG_ERROR("%s: state load is not supported for hybrid recurrent/attention models (qwen35) yet\n", __func__);
-            return false;
+            return read_kv_cache_data_hybrid(ctx, cell_count);
         }
+
+        const struct llama_hparams & hparams = ctx->model.hparams;
         uint32_t v_trans;
         uint32_t n_layer;
         read_to(&v_trans, sizeof(v_trans));
@@ -555,11 +697,280 @@ struct llama_data_read {
         return true;
     }
 
+    // hybrid (qwen35) mirror of write_kv_cache_data_hybrid
+    bool read_kv_cache_data_hybrid(struct llama_context * ctx, uint32_t cell_count) {
+        const struct llama_hparams & hparams = ctx->model.hparams;
+        struct llama_kv_cache & kv_self = ctx->kv_self;
+
+        uint32_t v_trans;
+        uint32_t n_layer;
+        read_to(&v_trans, sizeof(v_trans));
+        read_to(&n_layer, sizeof(n_layer));
+
+        if (n_layer != hparams.n_layer) {
+            LLAMA_LOG_ERROR("%s: mismatched layer count (%u instead of %u)\n", __func__, n_layer, hparams.n_layer);
+            return false;
+        }
+        if (cell_count > kv_self.size) {
+            LLAMA_LOG_ERROR("%s: not enough cells in kv cache to restore state (%u > %u)\n", __func__, cell_count, kv_self.size);
+            return false;
+        }
+        if (kv_self.v_trans != (bool) v_trans) {
+            LLAMA_LOG_ERROR("%s: incompatible V transposition\n", __func__);
+            return false;
+        }
+
+        for (uint32_t il = 0; il < n_layer; ++il) {
+            uint8_t has_k;
+            read_to(&has_k, sizeof(has_k));
+            if (has_k != (kv_self.k_l[il] != nullptr)) {
+                LLAMA_LOG_ERROR("%s: mismatched key layer presence (layer %d)\n", __func__, il);
+                return false;
+            }
+            if (!has_k) continue;
+
+            int32_t k_type_i_ref;
+            uint64_t k_size_row_ref;
+            read_to(&k_type_i_ref, sizeof(k_type_i_ref));
+            read_to(&k_size_row_ref, sizeof(k_size_row_ref));
+
+            const int32_t k_type_i = (int32_t)kv_self.k_l[il]->type;
+            const size_t k_size_row = ggml_row_size(kv_self.k_l[il]->type, kv_self.k_l[il]->ne[0] / kv_self.size);
+            if (k_type_i != k_type_i_ref) {
+                LLAMA_LOG_ERROR("%s: mismatched key type (%d != %d, layer %d)\n", __func__, k_type_i, k_type_i_ref, il);
+                return false;
+            }
+            if (k_size_row != k_size_row_ref) {
+                LLAMA_LOG_ERROR("%s: mismatched key row size (%zu != %zu, layer %d)\n", __func__, k_size_row, (size_t) k_size_row_ref, il);
+                return false;
+            }
+
+            if (cell_count) {
+                ggml_backend_tensor_set(kv_self.k_l[il], read(cell_count * k_size_row), kv_self.head * k_size_row, cell_count * k_size_row);
+            }
+        }
+
+        if (!kv_self.v_trans) {
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                uint8_t has_v;
+                read_to(&has_v, sizeof(has_v));
+                if (has_v != (kv_self.v_l[il] != nullptr)) {
+                    LLAMA_LOG_ERROR("%s: mismatched value layer presence (layer %d)\n", __func__, il);
+                    return false;
+                }
+                if (!has_v) continue;
+
+                int32_t v_type_i_ref;
+                uint64_t v_size_row_ref;
+                read_to(&v_type_i_ref, sizeof(v_type_i_ref));
+                read_to(&v_size_row_ref, sizeof(v_size_row_ref));
+
+                const int32_t v_type_i = (int32_t)kv_self.v_l[il]->type;
+                const size_t v_size_row = ggml_row_size(kv_self.v_l[il]->type, kv_self.v_l[il]->ne[0] / kv_self.size);
+                if (v_type_i != v_type_i_ref) {
+                    LLAMA_LOG_ERROR("%s: mismatched value type (%d != %d, layer %d)\n", __func__, v_type_i, v_type_i_ref, il);
+                    return false;
+                }
+                if (v_size_row != v_size_row_ref) {
+                    LLAMA_LOG_ERROR("%s: mismatched value row size (%zu != %zu, layer %d)\n", __func__, v_size_row, (size_t) v_size_row_ref, il);
+                    return false;
+                }
+
+                if (cell_count) {
+                    ggml_backend_tensor_set(kv_self.v_l[il], read(cell_count * v_size_row), kv_self.head * v_size_row, cell_count * v_size_row);
+                }
+            }
+        } else {
+            const uint32_t kv_size = kv_self.size;
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                uint8_t has_v;
+                read_to(&has_v, sizeof(has_v));
+                if (has_v != (kv_self.v_l[il] != nullptr)) {
+                    LLAMA_LOG_ERROR("%s: mismatched value layer presence (layer %d)\n", __func__, il);
+                    return false;
+                }
+                if (!has_v) continue;
+
+                int32_t v_type_i_ref;
+                uint32_t v_size_el_ref;
+                uint32_t n_embd_v_gqa_ref;
+                read_to(&v_type_i_ref, sizeof(v_type_i_ref));
+                read_to(&v_size_el_ref, sizeof(v_size_el_ref));
+                read_to(&n_embd_v_gqa_ref, sizeof(n_embd_v_gqa_ref));
+
+                const int32_t v_type_i = (int32_t)kv_self.v_l[il]->type;
+                const size_t v_size_el = ggml_type_size(kv_self.v_l[il]->type);
+                const uint32_t n_embd_v_gqa = kv_self.v_l[il]->ne[0] / kv_size;
+                if (v_type_i != v_type_i_ref) {
+                    LLAMA_LOG_ERROR("%s: mismatched value type (%d != %d, layer %d)\n", __func__, v_type_i, v_type_i_ref, il);
+                    return false;
+                }
+                if (v_size_el != v_size_el_ref) {
+                    LLAMA_LOG_ERROR("%s: mismatched value element size (%zu != %u, layer %d)\n", __func__, v_size_el, v_size_el_ref, il);
+                    return false;
+                }
+                if (n_embd_v_gqa != n_embd_v_gqa_ref) {
+                    LLAMA_LOG_ERROR("%s: mismatched GQA embedding size (%u != %u, layer %d)\n", __func__, n_embd_v_gqa, n_embd_v_gqa_ref, il);
+                    return false;
+                }
+
+                if (cell_count) {
+                    for (uint32_t j = 0; j < n_embd_v_gqa; ++j) {
+                        const size_t dst_offset = (kv_self.head + j * kv_size) * v_size_el;
+                        ggml_backend_tensor_set(kv_self.v_l[il], read(cell_count * v_size_el), dst_offset, cell_count * v_size_el);
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // hybrid (qwen35) mirror of write_kv_cache_recur: restore the conv/ssm
+    // states of the second cache (ctx->kv_recur)
+    bool read_kv_cache_recur(struct llama_context * ctx, llama_seq_id dest_seq_id = -1) {
+        struct llama_kv_cache & kv = ctx->kv_recur;
+
+        uint32_t cell_count;
+        read_to(&cell_count, sizeof(cell_count));
+
+        std::vector<uint32_t> dst_cells;
+
+        if (dest_seq_id != -1) {
+            // single sequence: one recurrent state cell
+            if (cell_count != 1) {
+                LLAMA_LOG_ERROR("%s: expected a single recurrent state cell, got %u\n", __func__, cell_count);
+                return false;
+            }
+
+            llama_kv_cache_seq_rm(kv, dest_seq_id, -1, -1);
+
+            llama_pos pos;
+            uint32_t n_seq_id;
+            read_to(&pos, sizeof(pos));
+            read_to(&n_seq_id, sizeof(n_seq_id));
+
+            if (n_seq_id != 0) {
+                LLAMA_LOG_ERROR("%s: invalid seq_id-agnostic recurrent cell\n", __func__);
+                return false;
+            }
+
+            llama_ubatch batch = ctx->sbatch.reserve_ubatch(1, /* has_embd */ false);
+            batch.n_tokens     = 1;
+            batch.n_seq_tokens = 1;
+            batch.n_seqs       = 1;
+            batch.pos[0]       = pos;
+            batch.n_seq_id[0]  = 1;
+            batch.seq_id[0]    = &dest_seq_id;
+            if (!llama_kv_cache_find_slot(kv, batch)) {
+                LLAMA_LOG_ERROR("%s: failed to find available cells in kv cache\n", __func__);
+                return false;
+            }
+
+            dst_cells.push_back(kv.head);
+            // make sure the restored state will be used, not copied
+            kv.cells[kv.head].src = kv.head;
+        } else {
+            // whole cache restore
+            if (cell_count > kv.size) {
+                LLAMA_LOG_ERROR("%s: not enough cells in kv cache to restore state (%u > %u)\n", __func__, cell_count, kv.size);
+                return false;
+            }
+
+            llama_kv_cache_clear(kv);
+
+            for (uint32_t i = 0; i < cell_count; ++i) {
+                llama_kv_cell & cell = kv.cells[i];
+
+                llama_pos pos;
+                uint32_t  n_seq_id;
+                read_to(&pos,      sizeof(pos));
+                read_to(&n_seq_id, sizeof(n_seq_id));
+
+                cell.pos = pos;
+
+                for (uint32_t j = 0; j < n_seq_id; ++j) {
+                    llama_seq_id seq_id;
+                    read_to(&seq_id, sizeof(seq_id));
+
+                    if (seq_id < 0 || (uint32_t) seq_id >= llama_n_seq_max(ctx)) {
+                        LLAMA_LOG_ERROR("%s: invalid seq_id, %d is out of range [0, %u)\n", __func__, seq_id, llama_n_seq_max(ctx));
+                        return false;
+                    }
+
+                    cell.seq_id.insert(seq_id);
+
+                    int32_t & tail = kv.cells[seq_id].tail;
+                    if (tail != -1) {
+                        LLAMA_LOG_ERROR("%s: duplicate tail for seq_id %d in cell %d and %d\n", __func__, seq_id, i, tail);
+                        return false;
+                    }
+                    tail = i;
+                }
+
+                // make sure the recurrent states will keep their restored state
+                cell.src = i;
+                dst_cells.push_back(i);
+            }
+
+            kv.head = 0;
+            kv.used = cell_count;
+            kv.n    = cell_count;
+        }
+
+        const struct llama_hparams & hparams = ctx->model.hparams;
+        uint32_t n_layer;
+        read_to(&n_layer, sizeof(n_layer));
+        if (n_layer != hparams.n_layer) {
+            LLAMA_LOG_ERROR("%s: mismatched layer count (%u instead of %u)\n", __func__, n_layer, hparams.n_layer);
+            return false;
+        }
+
+        // k, then v: per layer a presence flag + type/row header, then one
+        // state row per saved cell (written in the same order)
+        for (uint32_t pass = 0; pass < 2; ++pass) {
+            const std::vector<struct ggml_tensor *> & layers = pass == 0 ? kv.k_l : kv.v_l;
+            const char * what = pass == 0 ? "key" : "value";
+
+            for (uint32_t il = 0; il < n_layer; ++il) {
+                uint8_t has;
+                read_to(&has, sizeof(has));
+                if (has != (layers[il] != nullptr)) {
+                    LLAMA_LOG_ERROR("%s: mismatched recurrent %s layer presence (layer %d)\n", __func__, what, il);
+                    return false;
+                }
+                if (!has) continue;
+
+                int32_t type_i_ref;
+                uint64_t row_ref;
+                read_to(&type_i_ref, sizeof(type_i_ref));
+                read_to(&row_ref, sizeof(row_ref));
+
+                const int32_t type_i = (int32_t)layers[il]->type;
+                const size_t row = ggml_row_size(layers[il]->type, layers[il]->ne[0] / kv.size);
+                if (type_i != type_i_ref || row != row_ref) {
+                    LLAMA_LOG_ERROR("%s: mismatched recurrent %s type/row size (layer %d)\n", __func__, what, il);
+                    return false;
+                }
+
+                for (uint32_t c = 0; c < cell_count; ++c) {
+                    ggml_backend_tensor_set(layers[il], read(row), dst_cells[c] * row, row);
+                }
+            }
+        }
+
+        return true;
+    }
+
     void read_kv_cache(struct llama_context * ctx, llama_seq_id seq_id = -1) {
         uint32_t cell_count;
         read_to(&cell_count, sizeof(cell_count));
 
         bool res = read_kv_cache_meta(ctx, cell_count, seq_id) && read_kv_cache_data(ctx, cell_count);
+
+        if (res && ctx->kv_self.hybrid) {
+            res = read_kv_cache_recur(ctx, seq_id);
+        }
 
         if (!res) {
             if (seq_id == -1) {

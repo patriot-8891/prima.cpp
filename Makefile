@@ -68,6 +68,7 @@ TEST_TARGETS = \
 	tests/test-quantize-fns \
 	tests/test-quantize-perf \
 	tests/test-rope \
+	tests/test-state-hybrid \
 	tests/test-sampling \
 	tests/test-tokenizer-0 \
 	tests/test-tokenizer-1-bpe \
@@ -1760,6 +1761,13 @@ tests/test-arg-parser: tests/test-arg-parser.cpp \
 
 tests/test-layer-window: tests/test-layer-window.cpp \
 	src/llama-dist.h \
+	$(OBJ_ALL)
+	$(CXX) $(CXXFLAGS) -c $< -o $(call GET_OBJ_FILE, $<)
+	$(CXX) $(CXXFLAGS) $(filter-out %.h $<,$^) $(call GET_OBJ_FILE, $<) -o $@ $(LDFLAGS)
+
+# state save/load round-trip for hybrid recurrent/attention models (qwen35)
+tests/test-state-hybrid: tests/test-state-hybrid.cpp \
+	include/llama.h \
 	$(OBJ_ALL)
 	$(CXX) $(CXXFLAGS) -c $< -o $(call GET_OBJ_FILE, $<)
 	$(CXX) $(CXXFLAGS) $(filter-out %.h $<,$^) $(call GET_OBJ_FILE, $<) -o $@ $(LDFLAGS)
