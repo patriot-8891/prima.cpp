@@ -2807,8 +2807,10 @@ void * llama_context_setup_backend(
             window_total += cparams.n_layer_window[i];
         }
         if (window_total == 0) {
-            LLAMA_LOG_ERROR("%s: -lw/--n-layer-window is empty for a %u-rank world; "
-                            "pass -lw on every rank (manual mode)\n", __func__, cparams.n_world);
+            LLAMA_LOG_ERROR("%s: -lw/--n-layer-window "
+                            "(llama_context_params::n_layer_window) is empty for a "
+                            "%u-rank world; pass -lw on every rank (manual mode)\n",
+                            __func__, cparams.n_world);
             return nullptr;
         }
     }

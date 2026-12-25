@@ -259,21 +259,32 @@ llava) now completes on a clean tree.
 
 ### Left for later
 
-- [ ] **A6 — CMake export deps** (feiiiiii5 `e722782f`): `llama-config.cmake.in`
-  / `llama.pc.in` do not export `-lzmq`/threads for static builds. Deferred:
-  CMake is not a tested path here (Stage 4, see the Makefile-hygiene item).
+- [x] **A6 — CMake export deps** (feiiiiii5 `e722782f`): done in
+  `d3f824b` — `llama-config.cmake.in` exports `LLAMA_WITH_ZMQ` and resolves
+  ZeroMQ (PkgConfig target or `find_library` fallback) for consumers;
+  `llama.pc.in` carries `Libs.private: -lzmq -lpthread`.
+- [x] **API restore pinned by a test** — `tests/test-public-api` (commit
+  `45f5e6c`) locks the upstream entry points (`llama_load_model_from_file` +
+  `llama_new_context_with_model`) to the split shells
+  (`llama_model_alloc`/`llama_context_alloc`): both paths must produce
+  identical logits. It also documents two ordering rules: the model
+  `n_layer_window` must be set after `llama_model_load` / before
+  `llm_load_tensors`, and the context window before `llama_context_alloc`.
 - [ ] **B4 — FIM infill robustness** (`examples/server/server.cpp:2124-2155`):
-  hardcoded `space_token = 29871`; `if (middle_token >= 0)` allows a missing
-  FIM token; `input_prefix`/`input_suffix` not validated as strings; no
-  `parse_special=false` path for literal FIM input. Ideas: berkkarahan
-  `0c2f229a`, `6681aec0`.
+  partially fixed in `e96e547` (local copy of `input_suffix`, `LLAMA_TOKEN_NULL`
+  guards, `space_token` derived from the vocab); the non-FIM model now runs the
+  infill path cleanly. **Still open:** the positive FIM path is unverified —
+  needs a model with a FIM tokenizer (prefix-middle-suffix tokens); re-test
+  `space_token` derivation and token splicing on it.
 - [ ] **C1 — Halda read-terms** (mugenchakoshi `ff9b7090`): RAM/VRAM read
   terms of the latency model are commented out in `common/common.cpp`
   (:920, :946, :963, :980). Enable **only after measuring** — it changes the
   auto layer placement; re-run `scripts/smoke/all.sh` + world-2 auto.
-- [ ] **FLOPs metrics precision** (berkkarahan `eea62f4d`): `float → double`
-  in `device_matrix_flops` and derived metrics (`common/profiler.{h,cpp}`).
-  Accuracy, not a bug; changes signatures.
+- [x] **FLOPs metrics precision** (berkkarahan `eea62f4d`): done in
+  `4002a52` — `cpu_props`/`gpu_props` FLOPs fields and the
+  `device_*_flops` functions are `double`; also fixed the `device_info`
+  wire serialization tail (15 fields written/read without advancing the
+  pointer). Wire format changed: world members must run the same build.
 - [ ] **zhpierre7-gif `42fc7fa3`** — TS SDK + Qwen3 support + `--log-file`
   prefix (`prima_<prefix>_<ts>.log`). Feature, not a bugfix.
 - [ ] **wansongcc `464ef294`** — `scripts/convert_token_timing.py` (JSONL

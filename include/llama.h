@@ -301,6 +301,13 @@ extern "C" {
     struct llama_model_params {
         uint32_t n_world; // number of nodes
         uint32_t rank; // my node rank
+        // layer distribution across the ranks (zero-padded uint32_t[32]).
+        // world == 1: ignored - every layer is local (llm_load_tensors
+        //   overwrites the window with the full layer count).
+        // world > 1: must be filled on EVERY rank (the manual -lw mode), and
+        //   must be set AFTER llama_model_load() and BEFORE llm_load_tensors()
+        //   when using the llama_model_alloc() shell - the sum of the window
+        //   must cover all layers, otherwise tensor loading fails.
         uint32_t n_layer_window[32]; // number of layers to kept each time
         int32_t  n_gpu_layers; // number of layers to store in VRAM
         enum llama_split_mode split_mode; // how to split the model across multiple GPUs
@@ -342,6 +349,12 @@ extern "C" {
     struct llama_context_params {
         uint32_t    n_world;           // world size
         uint32_t    rank;              // my rank
+        // layer distribution across the ranks (zero-padded uint32_t[32]).
+        // world == 1: ignored - every layer is processed locally.
+        // world > 1: must be filled on EVERY rank before
+        //   llama_context_setup_backend(); with an empty window the context
+        //   constructor fails with an error (a worker that owns no layers
+        //   would otherwise hang in the layer-setup exchange).
         uint32_t    n_layer_window[32];// number of layers to process in each compute
         uint32_t    n_gpu_layers;      // number of layers to process on GPU
         uint32_t    n_cycles;          // number of cycles to output one token
