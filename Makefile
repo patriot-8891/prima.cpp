@@ -64,6 +64,7 @@ TEST_TARGETS = \
 	tests/test-log \
 	tests/test-model-load-cancel \
 	tests/test-opt \
+	tests/test-public-api \
 	tests/test-quantize-fns \
 	tests/test-quantize-perf \
 	tests/test-rope \
@@ -1759,6 +1760,14 @@ tests/test-arg-parser: tests/test-arg-parser.cpp \
 
 tests/test-layer-window: tests/test-layer-window.cpp \
 	src/llama-dist.h \
+	$(OBJ_ALL)
+	$(CXX) $(CXXFLAGS) -c $< -o $(call GET_OBJ_FILE, $<)
+	$(CXX) $(CXXFLAGS) $(filter-out %.h $<,$^) $(call GET_OBJ_FILE, $<) -o $@ $(LDFLAGS)
+
+# public loader API contract (llama_load_model_from_file vs the split shells)
+tests/test-public-api: tests/test-public-api.cpp \
+	include/llama.h \
+	src/llama-model-loader.h \
 	$(OBJ_ALL)
 	$(CXX) $(CXXFLAGS) -c $< -o $(call GET_OBJ_FILE, $<)
 	$(CXX) $(CXXFLAGS) $(filter-out %.h $<,$^) $(call GET_OBJ_FILE, $<) -o $@ $(LDFLAGS)

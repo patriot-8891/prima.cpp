@@ -52,7 +52,9 @@ keep it byte-identical.
   the recorded output
 * `tests/test-layer-window` covers the pure mapping functions without any
   model, device or socket: run it first, it fails in seconds
-* `tiny.sh` is the fast per-commit tier: it runs world 1, world 2 local
+* `tiny.sh` is the fast per-commit tier: it runs the public loader API
+  contract test (`tests/test-public-api`: upstream entry points vs the split
+  shells must produce identical logits), world 1, world 2 local
   (`-lw '1,1'`) and a `llama-server` SIGINT teardown on a synthetic 2-layer
   model (`scripts/smoke/fixtures/test-qwen2.gguf`, ~230 KB, loads in ~60 ms).
   The fixture is generated on the fly with

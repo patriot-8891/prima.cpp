@@ -38,6 +38,11 @@ wait_for() {
     return 1
 }
 
+echo "=== tiny public API contract ==="
+"$BIN/tests/test-public-api" "$MODEL" </dev/null > "${LOGW}.api" 2>&1 \
+    || { echo "tiny public-api: FAIL (see ${LOGW}.api)"; tail -5 "${LOGW}.api"; rc=1; }
+[ "$rc" -eq 0 ] && echo "tiny public-api: OK"
+
 echo "=== tiny world1 ==="
 "$BIN/llama-cli" -m "$MODEL" -c 64 -n 4 --temp 0 -p 'Hi' --world 1 \
     </dev/null > "$LOGW" 2>&1 || { echo "tiny world1: FAIL (see $LOGW)"; tail -5 "$LOGW"; rc=1; } || true
