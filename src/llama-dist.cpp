@@ -745,6 +745,12 @@ int llama_recv_layer_setup(struct llama_context * ctx, uint32_t * n_layer_window
 }
 
 void llama_free_sockets(struct llama_context * ctx, char ** msg) {
+    if (ctx == nullptr) {
+        // error-path shutdown (e.g. the model failed to load): sockets were
+        // never created, there is nothing to signal or poll
+        return;
+    }
+
     const uint32_t n_world   = ctx->cparams.n_world;
     const uint32_t my_rank   = ctx->cparams.rank;
     // to adapt to the new topology, use old next_rank
@@ -773,10 +779,16 @@ void llama_free_sockets(struct llama_context * ctx, char ** msg) {
         if (msg_str == "STOP" && my_rank != 0) {
             signal_sender.send(recv_msg, zmq::send_flags::dontwait);
         }
+        if (msg == nullptr) {
+            return;
+        }
         delete[] *msg;  // clean up the old message if any
         *msg = new char[msg_str.size() + 1];
         std::strcpy(*msg, msg_str.c_str());
     } else {
+        if (msg == nullptr) {
+            return;
+        }
         delete[] *msg;
         *msg = new char[8];
         std::strcpy(*msg, "TIMEOUT");
