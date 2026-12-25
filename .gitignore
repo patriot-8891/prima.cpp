@@ -142,5 +142,8 @@ poetry.toml
 fio_test*
 *.fio
 
+# Makefile -MMD dependency files
+*.d
+
 # generated tiny-model smoke fixture
 scripts/smoke/fixtures/

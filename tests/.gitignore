@@ -1,4 +1,5 @@
 *
 !*.*
 *.o
+*.d
 ggml-common.h
