@@ -140,4 +140,7 @@ poetry.toml
 
 # fio
 fio_test*
-*.fio*.d
+*.fio
+
+# generated tiny-model smoke fixture
+scripts/smoke/fixtures/

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # tiny-model smoke: the same code paths as world1/world2-local/server, but on a
-# synthetic 2-layer GGUF (../test-qwen2.gguf, ~230 KB, loads in ~60 ms).
+# synthetic 2-layer GGUF (scripts/smoke/fixtures/test-qwen2.gguf, ~230 KB,
+# loads in ~60 ms). The model is generated on the fly if missing.
 #   ./scripts/smoke/tiny.sh [path/to/model.gguf]
-# Generate the model with:  python3 scripts/gen_synthetic_gguf.py qwen2 <out.gguf>
+#   python3 scripts/gen_synthetic_gguf.py qwen2 scripts/smoke/fixtures/test-qwen2.gguf
 # No output assertion (random weights -> garbage text); checks exit codes only:
 #   - world 1 decode
 #   - world 2 local (worker must exit on its own after the master is done)
@@ -11,15 +12,31 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 
 BIN=${BIN:-.}
-MODEL=${1:-${MODEL:-../test-qwen2.gguf}}
+MODEL=${1:-${MODEL:-scripts/smoke/fixtures/test-qwen2.gguf}}
 LOGW=${LOGW:-/tmp/smoke-tiny-w.log}
 LOGS=${LOGS:-/tmp/smoke-tiny-server.log}
 rc=0
 
 if [ ! -f "$MODEL" ]; then
-    echo "tiny: model not found: $MODEL (generate with scripts/gen_synthetic_gguf.py)"
-    exit 1
+    echo "tiny: model not found: $MODEL - generating"
+    mkdir -p "$(dirname "$MODEL")"
+    if ! python3 scripts/gen_synthetic_gguf.py qwen2 "$MODEL"; then
+        echo "tiny: failed to generate the synthetic model (need python3 + numpy)"
+        exit 1
+    fi
 fi
+
+# wait for a marker line in a log file; args: file, pattern, timeout_s, label
+wait_for() {
+    local file=$1 pattern=$2 timeout=$3 label=$4 i
+    for ((i = 0; i < timeout * 10; ++i)); do
+        grep -q "$pattern" "$file" 2>/dev/null && return 0
+        sleep 0.1
+    done
+    echo "tiny $label: timed out after ${timeout}s waiting for '$pattern' (see $file)"
+    tail -5 "$file"
+    return 1
+}
 
 echo "=== tiny world1 ==="
 "$BIN/llama-cli" -m "$MODEL" -c 64 -n 4 --temp 0 -p 'Hi' --world 1 \
@@ -30,7 +47,10 @@ echo "=== tiny world2-local (-lw 1,1) ==="
 "$BIN/llama-cli" -m "$MODEL" -c 64 --world 2 --rank 1 \
     --master 127.0.0.1 --next 127.0.0.1 -lw '1,1' -t 2 </dev/null > "$LOGW" 2>&1 &
 worker=$!
-sleep 2
+# the worker prints the GGUF meta early (before it blocks in the layer-setup
+# exchange); that is the signal that its process is up. The full setup only
+# completes once the master below connects to it.
+wait_for "$LOGW" "llm_load_print_meta" 30 world2-worker || { kill "$worker" 2>/dev/null; exit 1; }
 timeout 60 "$BIN/llama-cli" -m "$MODEL" -c 64 -n 4 --temp 0 -p 'Hi' --world 2 --rank 0 \
     --master 127.0.0.1 --next 127.0.0.1 -lw '1,1' </dev/null > "${LOGW}.0" 2>&1
 mrc=$?
@@ -57,7 +77,7 @@ fi
 echo "=== tiny server SIGINT ==="
 "$BIN/llama-server" -m "$MODEL" -c 64 --port 18092 > "$LOGS" 2>&1 &
 spid=$!
-sleep 2
+wait_for "$LOGS" "server is listening" 30 server || { kill "$spid" 2>/dev/null; exit 1; }
 kill -INT "$spid" 2>/dev/null
 set +e
 wait "$spid" 2>/dev/null

@@ -54,7 +54,9 @@ keep it byte-identical.
   model, device or socket: run it first, it fails in seconds
 * `tiny.sh` is the fast per-commit tier: it runs world 1, world 2 local
   (`-lw '1,1'`) and a `llama-server` SIGINT teardown on a synthetic 2-layer
-  model (`scripts/gen_synthetic_gguf.py qwen2 ../test-qwen2.gguf`, ~230 KB,
-  loads in ~60 ms). Random weights → garbage text, so it asserts exit codes
+  model (`scripts/smoke/fixtures/test-qwen2.gguf`, ~230 KB, loads in ~60 ms).
+  The fixture is generated on the fly with
+  `scripts/gen_synthetic_gguf.py qwen2` if missing (needs python3 + numpy)
+  and is git-ignored. Random weights → garbage text, so it asserts exit codes
   only; use the 0.5B scripts for greedy-output parity. The tiny model cannot
   drive the `-lw 16,8` / `-ngl 16` defaults (needs ≥ 24 layers)
