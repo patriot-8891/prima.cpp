@@ -165,7 +165,7 @@ uint32_t device_cpu_cores() {
     return core_count;
 }
 
-static float device_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, enum profiler_backend_type btype, int n_threads, int device) {
+static double device_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, enum profiler_backend_type btype, int n_threads, int device) {
     (void)device; // only used by the Vulkan backend
     int n_repeat = 1;
     int n_embd   = std::min(llama_n_embd(model), 4096);
@@ -307,15 +307,15 @@ static float device_flops(struct llama_model * model, enum ggml_type src0t, enum
     ggml_backend_buffer_free(buffer);
     ggml_backend_free(backend);
 
-    return (float)flops;
+    return flops;
 }
 
-float device_cpu_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int n_threads) {
+double device_cpu_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int n_threads) {
     return device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_CPU, n_threads, 0);
 }
 
-float device_metal_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t) {
-    float flops = 0.0f;
+double device_metal_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t) {
+    double flops = 0.0;
 
 #ifdef GGML_USE_METAL
     flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_METAL, 4, 0);
@@ -327,8 +327,8 @@ float device_metal_flops(struct llama_model * model, enum ggml_type src0t, enum 
     return flops;
 }
 
-float device_cuda_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t) {
-    float flops = 0.0f;
+double device_cuda_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t) {
+    double flops = 0.0;
 
 #ifdef GGML_USE_CUDA
     flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_CUDA, 4, 0);
@@ -340,8 +340,8 @@ float device_cuda_flops(struct llama_model * model, enum ggml_type src0t, enum g
     return flops;
 }
 
-float device_vulkan_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int device) {
-    float flops = 0.0f;
+double device_vulkan_flops(struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int device) {
+    double flops = 0.0;
 
 #ifdef GGML_USE_VULKAN
     flops = device_flops(model, src0t, src1t, PROFILER_BACKEND_TYPE_VULKAN, 4, device);
@@ -2597,15 +2597,17 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
                       + gpu_description_len
                       + sizeof(struct disk_props)
                       + sizeof(uint32_t)    // cpu_props.cores
-                      + sizeof(float) * 12  // - cpu_props.flops_f32_f32,   cpu_props.flops_f16_f32,
-                                            // - cpu_props.flops_q2k_f32,   cpu_props.flops_q4k_f32, cpu_props.flops_q5k_f32, cpu_props.flops_q6k_f32
+                      + sizeof(double) * 12 // cpu flops (double):
+                                            // - cpu_props.flops_f32_f32,  cpu_props.flops_f16_f32,
+                                            // - cpu_props.flops_q2k_f32,  cpu_props.flops_q4k_f32, cpu_props.flops_q5k_f32, cpu_props.flops_q6k_f32
                                             // - cpu_props.flops_iq2xxs_f32
                                             // - cpu_props.flops_q50_f32,   cpu_props.flops_q80_f32
                                             // - cpu_props.flops_iq1s_f32,  cpu_props.flops_iq4nl_f32
                                             // - cpu_props.flops_iq1m_f32
                       + sizeof(struct memory_info)
                       + sizeof(struct gpu_support)
-                      + sizeof(float) * 44;     // GPU attributes
+                      + sizeof(double) * 36    // GPU flops (double)
+                      + sizeof(float) * 8;     // GPU memory/bw/delay (stay float)
                                                 // memory:
                                                 // - memory_free,           memory_total
                                                 // - metal_read_vram_bw,    cuda_read_vram_bw
@@ -2690,41 +2692,41 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
     memcpy(ptr, &dev_info->cpu_props.cores, sizeof(uint32_t));
     ptr += sizeof(uint32_t);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_f32_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_f32_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_f16_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_f16_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_q2k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_q2k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_q4k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_q4k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_q5k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_q5k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_q6k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_q6k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_iq2xxs_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_iq2xxs_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_q50_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_q50_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_q80_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_q80_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_iq1s_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_iq1s_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_iq4nl_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_iq4nl_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->cpu_props.flops_iq1m_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->cpu_props.flops_iq1m_f32, sizeof(double));
+    ptr += sizeof(double);
 
     memcpy(ptr, &dev_info->memory, sizeof(struct memory_info));
     ptr += sizeof(struct memory_info);
@@ -2741,41 +2743,41 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
     memcpy(ptr, &dev_info->gpu_props.metal_read_vram_bw, sizeof(float));
     ptr += sizeof(float);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_f32_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_f32_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_f16_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_f16_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_q2k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_q2k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_q4k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_q4k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_q5k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_q5k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_q6k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_q6k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq2xxs_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq2xxs_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_q50_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_q50_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_q80_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_q80_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq1s_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq1s_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq4nl_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq4nl_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq1m_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.metal_flops_iq1m_f32, sizeof(double));
+    ptr += sizeof(double);
 
     memcpy(ptr, &dev_info->gpu_props.metal_mem_cpy_delay, sizeof(float));
     ptr += sizeof(float);
@@ -2783,57 +2785,86 @@ size_t serialize(const struct device_info * dev_info, char ** buffer) {
     memcpy(ptr, &dev_info->gpu_props.cuda_read_vram_bw, sizeof(float));
     ptr += sizeof(float);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_f32_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_f32_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_f16_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_f16_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q2k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q2k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q4k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q4k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q5k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q5k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q6k_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q6k_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq2xxs_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq2xxs_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q50_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q50_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q80_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_q80_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq1s_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq1s_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq4nl_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq4nl_f32, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq1m_f32, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(ptr, &dev_info->gpu_props.cuda_flops_iq1m_f32, sizeof(double));
+    ptr += sizeof(double);
 
     memcpy(ptr, &dev_info->gpu_props.cuda_mem_cpy_delay, sizeof(float));
+    ptr += sizeof(float);
+
     memcpy(ptr, &dev_info->gpu_props.vulkan_read_vram_bw, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_f32_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_f16_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q2k_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q4k_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q5k_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q6k_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq2xxs_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q50_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q80_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq1s_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq4nl_f32, sizeof(float));
-    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq1m_f32, sizeof(float));
+    ptr += sizeof(float);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_f32_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_f16_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q2k_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q4k_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q5k_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q6k_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq2xxs_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q50_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_q80_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq1s_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq4nl_f32, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(ptr, &dev_info->gpu_props.vulkan_flops_iq1m_f32, sizeof(double));
+    ptr += sizeof(double);
+
     memcpy(ptr, &dev_info->gpu_props.vulkan_mem_cpy_delay, sizeof(float));
+    ptr += sizeof(float);
 
     // no need to synchronize model flops and model params
     return total_size;
@@ -2909,41 +2940,41 @@ size_t deserialize(const char * buffer, struct device_info * dev_info) {
     memcpy(&dev_info->cpu_props.cores, ptr, sizeof(uint32_t));
     ptr += sizeof(uint32_t);
 
-    memcpy(&dev_info->cpu_props.flops_f32_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_f32_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_f16_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_f16_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_q2k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_q2k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_q4k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_q4k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_q5k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_q5k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_q6k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_q6k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_iq2xxs_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_iq2xxs_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_q50_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_q50_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_q80_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_q80_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_iq1s_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_iq1s_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_iq4nl_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_iq4nl_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->cpu_props.flops_iq1m_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->cpu_props.flops_iq1m_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
     memcpy(&dev_info->memory, ptr, sizeof(struct memory_info));
     ptr += sizeof(struct memory_info);
@@ -2960,41 +2991,41 @@ size_t deserialize(const char * buffer, struct device_info * dev_info) {
     memcpy(&dev_info->gpu_props.metal_read_vram_bw, ptr, sizeof(float));
     ptr += sizeof(float);
 
-    memcpy(&dev_info->gpu_props.metal_flops_f32_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_f32_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_f16_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_f16_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_q2k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_q2k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_q4k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_q4k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_q5k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_q5k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_q6k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_q6k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_iq2xxs_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_iq2xxs_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_q50_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_q50_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_q80_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_q80_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_iq1s_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_iq1s_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_iq4nl_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_iq4nl_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.metal_flops_iq1m_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.metal_flops_iq1m_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
     memcpy(&dev_info->gpu_props.metal_mem_cpy_delay, ptr, sizeof(float));
     ptr += sizeof(float);
@@ -3002,56 +3033,84 @@ size_t deserialize(const char * buffer, struct device_info * dev_info) {
     memcpy(&dev_info->gpu_props.cuda_read_vram_bw, ptr, sizeof(float));
     ptr += sizeof(float);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_f32_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_f32_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_f16_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_f16_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_q2k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_q2k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_q4k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_q4k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_q5k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_q5k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_q6k_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_q6k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_iq2xxs_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_iq2xxs_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_q50_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_q50_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_q80_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_q80_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_iq1s_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_iq1s_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_iq4nl_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_iq4nl_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
-    memcpy(&dev_info->gpu_props.cuda_flops_iq1m_f32, ptr, sizeof(float));
-    ptr += sizeof(float);
+    memcpy(&dev_info->gpu_props.cuda_flops_iq1m_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
 
     memcpy(&dev_info->gpu_props.cuda_mem_cpy_delay, ptr, sizeof(float));
+    ptr += sizeof(float);
+
     memcpy(&dev_info->gpu_props.vulkan_read_vram_bw, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_f32_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_f16_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_q2k_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_q4k_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_q5k_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_q6k_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_iq2xxs_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_q50_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_q80_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_iq1s_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_iq4nl_f32, ptr, sizeof(float));
-    memcpy(&dev_info->gpu_props.vulkan_flops_iq1m_f32, ptr, sizeof(float));
+    ptr += sizeof(float);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_f32_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_f16_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_q2k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_q4k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_q5k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_q6k_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq2xxs_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_q50_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_q80_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq1s_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq4nl_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
+    memcpy(&dev_info->gpu_props.vulkan_flops_iq1m_f32, ptr, sizeof(double));
+    ptr += sizeof(double);
+
     memcpy(&dev_info->gpu_props.vulkan_mem_cpy_delay, ptr, sizeof(float));
     ptr += sizeof(float);
 

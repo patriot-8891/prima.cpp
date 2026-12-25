@@ -15,35 +15,35 @@ struct cpu_props {
     const char * name;
     const char * description;
     uint32_t     cores;
-    float        flops_f32_f32;     // in GFLOPS
-    float        flops_f16_f32;     // in GFLOPS
-    float        flops_q2k_f32;     // in GFLOPS
-    float        flops_q4k_f32;     // in GFLOPS
-    float        flops_q5k_f32;     // in GFLOPS
-    float        flops_q6k_f32;     // in GFLOPS
-    float        flops_iq2xxs_f32;  // in GFLOPS
-    float        flops_q50_f32;     // in GFLOPS    
-    float        flops_q80_f32;     // in GFLOPS
-    float        flops_iq1s_f32;    // in GFLOPS
-    float        flops_iq4nl_f32;   // in GFLOPS
-    float        flops_iq1m_f32;    // in GFLOPS
+    double       flops_f32_f32;     // in GFLOPS
+    double       flops_f16_f32;     // in GFLOPS
+    double       flops_q2k_f32;     // in GFLOPS
+    double       flops_q4k_f32;     // in GFLOPS
+    double       flops_q5k_f32;     // in GFLOPS
+    double       flops_q6k_f32;     // in GFLOPS
+    double       flops_iq2xxs_f32;  // in GFLOPS
+    double       flops_q50_f32;     // in GFLOPS
+    double       flops_q80_f32;     // in GFLOPS
+    double       flops_iq1s_f32;    // in GFLOPS
+    double       flops_iq4nl_f32;   // in GFLOPS
+    double       flops_iq1m_f32;    // in GFLOPS
 
     cpu_props()
-        : name            (""), 
-          description     (""), 
-          cores           (0), 
-          flops_f32_f32   (0.0f), 
-          flops_f16_f32   (0.0f), 
-          flops_q2k_f32   (0.0f),
-          flops_q4k_f32   (0.0f),
-          flops_q5k_f32   (0.0f),
-          flops_q6k_f32   (0.0f),
-          flops_iq2xxs_f32(0.0f),
-          flops_q50_f32   (0.0f),
-          flops_q80_f32   (0.0f),
-          flops_iq1s_f32  (0.0f), 
-          flops_iq4nl_f32 (0.0f),
-          flops_iq1m_f32  (0.0f)
+        : name            (""),
+          description     (""),
+          cores           (0),
+          flops_f32_f32   (0.0),
+          flops_f16_f32   (0.0),
+          flops_q2k_f32   (0.0),
+          flops_q4k_f32   (0.0),
+          flops_q5k_f32   (0.0),
+          flops_q6k_f32   (0.0),
+          flops_iq2xxs_f32(0.0),
+          flops_q50_f32   (0.0),
+          flops_q80_f32   (0.0),
+          flops_iq1s_f32  (0.0),
+          flops_iq4nl_f32 (0.0),
+          flops_iq1m_f32  (0.0)
     {}
 };
 
@@ -91,46 +91,46 @@ struct gpu_props {
     float        memory_free;               // in GiB
     float        memory_total;              // in GiB
     float        metal_read_vram_bw;        // in GB/s
-    float        metal_flops_f32_f32;       // in GFLOPS
-    float        metal_flops_f16_f32;       // in GFLOPS
-    float        metal_flops_q2k_f32;       // in GFLOPS
-    float        metal_flops_q4k_f32;     // in GFLOPS
-    float        metal_flops_q5k_f32;     // in GFLOPS
-    float        metal_flops_q6k_f32;     // in GFLOPS
-    float        metal_flops_iq2xxs_f32;  // in GFLOPS
-    float        metal_flops_q50_f32;     // in GFLOPS
-    float        metal_flops_q80_f32;     // in GFLOPS
-    float        metal_flops_iq1s_f32;    // in GFLOPS
-    float        metal_flops_iq4nl_f32;   // in GFLOPS
-    float        metal_flops_iq1m_f32;    // in GFLOPS
+    double       metal_flops_f32_f32;       // in GFLOPS
+    double       metal_flops_f16_f32;       // in GFLOPS
+    double       metal_flops_q2k_f32;       // in GFLOPS
+    double       metal_flops_q4k_f32;     // in GFLOPS
+    double       metal_flops_q5k_f32;     // in GFLOPS
+    double       metal_flops_q6k_f32;     // in GFLOPS
+    double       metal_flops_iq2xxs_f32;  // in GFLOPS
+    double       metal_flops_q50_f32;     // in GFLOPS
+    double       metal_flops_q80_f32;     // in GFLOPS
+    double       metal_flops_iq1s_f32;    // in GFLOPS
+    double       metal_flops_iq4nl_f32;   // in GFLOPS
+    double       metal_flops_iq1m_f32;    // in GFLOPS
     float        metal_mem_cpy_delay;     // in ms
     float        cuda_read_vram_bw;       // in GB/s
-    float        cuda_flops_f32_f32;      // in GFLOPS
-    float        cuda_flops_f16_f32;      // in GFLOPS
-    float        cuda_flops_q2k_f32;      // in GFLOPS
-    float        cuda_flops_q4k_f32;      // in GFLOPS
-    float        cuda_flops_q5k_f32;      // in GFLOPS
-    float        cuda_flops_q6k_f32;      // in GFLOPS
-    float        cuda_flops_iq2xxs_f32;   // in GFLOPS
-    float        cuda_flops_q50_f32;      // in GFLOPS
-    float        cuda_flops_q80_f32;      // in GFLOPS
-    float        cuda_flops_iq1s_f32;     // in GFLOPS
-    float        cuda_flops_iq4nl_f32;    // in GFLOPS
-    float        cuda_flops_iq1m_f32;     // in GFLOPS
+    double       cuda_flops_f32_f32;      // in GFLOPS
+    double       cuda_flops_f16_f32;      // in GFLOPS
+    double       cuda_flops_q2k_f32;      // in GFLOPS
+    double       cuda_flops_q4k_f32;      // in GFLOPS
+    double       cuda_flops_q5k_f32;      // in GFLOPS
+    double       cuda_flops_q6k_f32;      // in GFLOPS
+    double       cuda_flops_iq2xxs_f32;   // in GFLOPS
+    double       cuda_flops_q50_f32;      // in GFLOPS
+    double       cuda_flops_q80_f32;      // in GFLOPS
+    double       cuda_flops_iq1s_f32;     // in GFLOPS
+    double       cuda_flops_iq4nl_f32;    // in GFLOPS
+    double       cuda_flops_iq1m_f32;     // in GFLOPS
     float        cuda_mem_cpy_delay;      // in ms
     float        vulkan_read_vram_bw;     // in GB/s
-    float        vulkan_flops_f32_f32;    // in GFLOPS
-    float        vulkan_flops_f16_f32;    // in GFLOPS
-    float        vulkan_flops_q2k_f32;    // in GFLOPS
-    float        vulkan_flops_q4k_f32;    // in GFLOPS
-    float        vulkan_flops_q5k_f32;    // in GFLOPS
-    float        vulkan_flops_q6k_f32;    // in GFLOPS
-    float        vulkan_flops_iq2xxs_f32; // in GFLOPS
-    float        vulkan_flops_q50_f32;    // in GFLOPS
-    float        vulkan_flops_q80_f32;    // in GFLOPS
-    float        vulkan_flops_iq1s_f32;   // in GFLOPS
-    float        vulkan_flops_iq4nl_f32;  // in GFLOPS
-    float        vulkan_flops_iq1m_f32;   // in GFLOPS
+    double       vulkan_flops_f32_f32;    // in GFLOPS
+    double       vulkan_flops_f16_f32;    // in GFLOPS
+    double       vulkan_flops_q2k_f32;    // in GFLOPS
+    double       vulkan_flops_q4k_f32;    // in GFLOPS
+    double       vulkan_flops_q5k_f32;    // in GFLOPS
+    double       vulkan_flops_q6k_f32;    // in GFLOPS
+    double       vulkan_flops_iq2xxs_f32; // in GFLOPS
+    double       vulkan_flops_q50_f32;    // in GFLOPS
+    double       vulkan_flops_q80_f32;    // in GFLOPS
+    double       vulkan_flops_iq1s_f32;   // in GFLOPS
+    double       vulkan_flops_iq4nl_f32;  // in GFLOPS
+    double       vulkan_flops_iq1m_f32;   // in GFLOPS
     float        vulkan_mem_cpy_delay;    // in ms
 
     gpu_props() : 
@@ -139,46 +139,46 @@ struct gpu_props {
         memory_free             (0.0f), 
         memory_total            (0.0f), 
         metal_read_vram_bw      (0.0f),
-        metal_flops_f32_f32     (0.0f), 
-        metal_flops_f16_f32     (0.0f),
-        metal_flops_q2k_f32     (0.0f),
-        metal_flops_q4k_f32     (0.0f),
-        metal_flops_q5k_f32     (0.0f),
-        metal_flops_q6k_f32     (0.0f),
-        metal_flops_iq2xxs_f32  (0.0f),
-        metal_flops_q50_f32     (0.0f),
-        metal_flops_q80_f32     (0.0f),
-        metal_flops_iq1s_f32    (0.0f),
-        metal_flops_iq4nl_f32   (0.0f),
-        metal_flops_iq1m_f32    (0.0f),
+        metal_flops_f32_f32(0.0), 
+        metal_flops_f16_f32(0.0),
+        metal_flops_q2k_f32(0.0),
+        metal_flops_q4k_f32(0.0),
+        metal_flops_q5k_f32(0.0),
+        metal_flops_q6k_f32(0.0),
+        metal_flops_iq2xxs_f32(0.0),
+        metal_flops_q50_f32(0.0),
+        metal_flops_q80_f32(0.0),
+        metal_flops_iq1s_f32(0.0),
+        metal_flops_iq4nl_f32(0.0),
+        metal_flops_iq1m_f32(0.0),
         metal_mem_cpy_delay     (0.0f),
         cuda_read_vram_bw       (0.0f),
-        cuda_flops_f32_f32      (0.0f), 
-        cuda_flops_f16_f32      (0.0f), 
-        cuda_flops_q2k_f32      (0.0f),
-        cuda_flops_q4k_f32      (0.0f),
-        cuda_flops_q5k_f32      (0.0f),
-        cuda_flops_q6k_f32      (0.0f),
-        cuda_flops_iq2xxs_f32   (0.0f),
-        cuda_flops_q50_f32      (0.0f),
-        cuda_flops_q80_f32      (0.0f),
-        cuda_flops_iq1s_f32     (0.0f),
-        cuda_flops_iq4nl_f32    (0.0f),
-        cuda_flops_iq1m_f32     (0.0f),
+        cuda_flops_f32_f32(0.0), 
+        cuda_flops_f16_f32(0.0), 
+        cuda_flops_q2k_f32(0.0),
+        cuda_flops_q4k_f32(0.0),
+        cuda_flops_q5k_f32(0.0),
+        cuda_flops_q6k_f32(0.0),
+        cuda_flops_iq2xxs_f32(0.0),
+        cuda_flops_q50_f32(0.0),
+        cuda_flops_q80_f32(0.0),
+        cuda_flops_iq1s_f32(0.0),
+        cuda_flops_iq4nl_f32(0.0),
+        cuda_flops_iq1m_f32(0.0),
         cuda_mem_cpy_delay      (0.0f),
         vulkan_read_vram_bw     (0.0f),
-        vulkan_flops_f32_f32    (0.0f),
-        vulkan_flops_f16_f32    (0.0f),
-        vulkan_flops_q2k_f32    (0.0f),
-        vulkan_flops_q4k_f32    (0.0f),
-        vulkan_flops_q5k_f32    (0.0f),
-        vulkan_flops_q6k_f32    (0.0f),
-        vulkan_flops_iq2xxs_f32 (0.0f),
-        vulkan_flops_q50_f32    (0.0f),
-        vulkan_flops_q80_f32    (0.0f),
-        vulkan_flops_iq1s_f32   (0.0f),
-        vulkan_flops_iq4nl_f32  (0.0f),
-        vulkan_flops_iq1m_f32   (0.0f),
+        vulkan_flops_f32_f32(0.0),
+        vulkan_flops_f16_f32(0.0),
+        vulkan_flops_q2k_f32(0.0),
+        vulkan_flops_q4k_f32(0.0),
+        vulkan_flops_q5k_f32(0.0),
+        vulkan_flops_q6k_f32(0.0),
+        vulkan_flops_iq2xxs_f32(0.0),
+        vulkan_flops_q50_f32(0.0),
+        vulkan_flops_q80_f32(0.0),
+        vulkan_flops_iq1s_f32(0.0),
+        vulkan_flops_iq4nl_f32(0.0),
+        vulkan_flops_iq1m_f32(0.0),
         vulkan_mem_cpy_delay    (0.0f) {}
 };
 
@@ -417,10 +417,10 @@ const char * device_name(void);
 const char * device_os(void);
 
 uint32_t device_cpu_cores         (void);
-float    device_cpu_flops         (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int n_threads);
-float    device_metal_flops       (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t);
-float    device_cuda_flops        (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t);
-float    device_vulkan_flops      (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int device);
+double   device_cpu_flops         (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int n_threads);
+double   device_metal_flops       (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t);
+double   device_cuda_flops        (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t);
+double   device_vulkan_flops      (struct llama_model * model, enum ggml_type src0t, enum ggml_type src1t, int device);
 float    device_inp_embd_delay    (struct llama_model * model, enum ggml_type src0t, int n_tokens, int n_threads);
 uint64_t device_physical_memory   (bool available);
 uint64_t device_swap_memory       (bool available);
