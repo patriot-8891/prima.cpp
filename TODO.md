@@ -38,8 +38,24 @@ context/conventions live in `AGENTS.md`; user-facing fork summary in
   Regression check: `scripts/smoke/tiny.sh` world-2-local fails if the
   worker does not self-exit within ~8 s after the master finished
   (5 s poll granularity). Validated 3/3 runs.
-- [ ] **`llama-simple` is broken fork-wide** (pre-existing:
-  `init_tokenizer` never called → GGML_ABORT). Fix or drop the binary.
+- [x] **`llama-simple` and the other `llama_load_model_from_file`-only
+  examples are broken fork-wide** (pre-existing: `init_tokenizer` never
+  called → GGML_ABORT) — FIXED (2026-12-25) by restoring the upstream
+  semantics of the split public API: `llama_load_model_from_file` is now
+  a full loader (alloc + `llama_model_load` + `llm_load_tensors`, with
+  the world-1 layer window filled in before tensor loading), and
+  `llama_new_context_with_model` again sets up the backends. The split
+  shells remain exported as new public helpers `llama_model_alloc` /
+  `llama_context_alloc` (used by `llama_init_from_gpt_params_impl`, which
+  needs profiling between alloc and backend setup) and by the hf/url
+  downloaders. Also fixed for the direct-API path: world-1 defaults for
+  `cparams.worker_rank/n_worker` (distributed decode send/recv skipped)
+  and null-safe `master_ip/next_node_ip` from
+  `llama_context_default_params()`. Verified: `llama-simple`,
+  `llama-tokenize`, `llama-bench` on the tiny model exit 0; greedy smoke
+  output unchanged. Note: `llm_load_tensors` requires a valid
+  `n_layer_window` — direct-API users with `--world > 1` must fill it in
+  (same contract as `llama_init_from_gpt_params_impl`).
 
 ## Performance / numerics
 

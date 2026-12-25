@@ -475,6 +475,13 @@ extern "C" {
                              const char * path_model,
               struct llama_model_params   params);
 
+    // Split loader used by llama_init_from_gpt_params and the hf/url loaders:
+    // allocates the model shell (rpc servers, devices) without touching the
+    // GGUF; pair with llama_model_load() + llm_load_tensors().
+    LLAMA_API struct llama_model * llama_model_alloc(
+                             const char * path_model,
+              struct llama_model_params   params);
+
     LLAMA_API void llama_free_model(struct llama_model * model);
     
     enum NodeType{
@@ -510,6 +517,13 @@ extern "C" {
                                uint32_t   n_worker);
     
     LLAMA_API struct llama_context * llama_new_context_with_model(
+                     struct llama_model * model,
+            struct llama_context_params   params);
+
+    // Split loader used by llama_init_from_gpt_params: allocates the context
+    // shell (cparams, sockets metadata) without backends; pair with
+    // llama_context_setup_backend().
+    LLAMA_API struct llama_context * llama_context_alloc(
                      struct llama_model * model,
             struct llama_context_params   params);
 

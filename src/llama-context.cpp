@@ -2693,10 +2693,10 @@ void llama_kv_cache_update_internal(struct llama_context & lctx) {
         }
     }
 }
-struct llama_context * llama_new_context_with_model(
+struct llama_context * llama_context_alloc(
                  struct llama_model * model,
         struct llama_context_params   params) {
-    
+
     if (!model) {
         LLAMA_LOG_ERROR("%s: model cannot be NULL\n", __func__);
         return nullptr;
@@ -2704,19 +2704,48 @@ struct llama_context * llama_new_context_with_model(
 
     llama_context * ctx  = new llama_context(*model);
 
-    ctx->master_ip       = params.master_ip;
-    ctx->next_node_ip    = params.next_node_ip;
+    ctx->master_ip       = params.master_ip       != nullptr ? params.master_ip       : "127.0.0.1";
+    ctx->next_node_ip    = params.next_node_ip    != nullptr ? params.next_node_ip    : "127.0.0.1";
     ctx->data_port       = params.data_port;
     ctx->signal_port     = params.signal_port;
     ctx->cparams.n_world = params.n_world;
     ctx->cparams.rank    = params.rank;
     ctx->cparams.force   = params.force;
     ctx->cparams.original_next_rank = (params.rank + 1) % params.n_world;
+
+    if (ctx->cparams.n_world <= 1) {
+        // single-process defaults for the distributed decode path: with
+        // worker_rank == n_worker - 1 the send/recv-meta steps are skipped
+        // (old upstream examples never call llama_update_context_with_rankworld)
+        ctx->cparams.worker_rank = 0;
+        ctx->cparams.n_worker    = 1;
+        ctx->cparams.rank        = 0;
+    }
     
     auto &hparams = model->hparams;
     auto &cparams = ctx->cparams;
     cparams.n_ctx            = params.n_ctx           == 0    ? hparams.n_ctx_train           : params.n_ctx;
     ctx->logits_all = params.logits_all;
+
+    return ctx;
+}
+
+// Full constructor (upstream semantics): allocate the context shell and set up
+// the backends (KV cache, compute buffers). Old upstream examples rely on it.
+struct llama_context * llama_new_context_with_model(
+                 struct llama_model * model,
+        struct llama_context_params   params) {
+
+    llama_context * ctx = llama_context_alloc(model, params);
+    if (ctx == nullptr) {
+        return nullptr;
+    }
+
+    if (llama_context_setup_backend(model, params, ctx) == nullptr) {
+        LLAMA_LOG_ERROR("%s: failed to setup context with model\n", __func__);
+        llama_free(ctx);
+        return nullptr;
+    }
 
     return ctx;
 }

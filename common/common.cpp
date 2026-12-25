@@ -1709,7 +1709,7 @@ static llama_init_result llama_init_from_gpt_params_impl(gpt_params & params) {
     } else if (!params.model_url.empty()) {
         model = llama_load_model_from_url(params.model_url.c_str(), params.model.c_str(), params.hf_token.c_str(), mparams);
     } else {
-        model = llama_load_model_from_file(params.model.c_str(), mparams);
+        model = llama_model_alloc(params.model.c_str(), mparams);
     }
 
     if (model == NULL) {
@@ -1758,7 +1758,7 @@ static llama_init_result llama_init_from_gpt_params_impl(gpt_params & params) {
     struct llama_context_params cparams = llama_context_params_from_gpt_params(params);
     llama_context * lctx                = nullptr;
     try {
-        lctx = llama_new_context_with_model(model, cparams);
+        lctx = llama_context_alloc(model, cparams);
     } catch (...) {
         llama_free_model(model);
         throw;
@@ -1827,6 +1827,7 @@ static llama_init_result llama_init_from_gpt_params_impl(gpt_params & params) {
                 // assign layers to devices and remove weak devices
                 if (!assign_layers_and_select_devices(n_world, dev_info_set, n_layer_window, n_gpu_layers, model, cparams)) {
                     LOG_ERR("%s: Invalid allocation by HiGHS solver\n", __func__);
+                    delete ml;
                     llama_free(lctx);
                     llama_free_model(model);
                     return iparams;
@@ -1939,10 +1940,16 @@ static llama_init_result llama_init_from_gpt_params_impl(gpt_params & params) {
 
     if (!mparams.vocab_only && llm_load_tensors(ml, model, mparams) < 0) {
         LOG_ERR("%s: failed to load model '%s'\n", __func__, params.model.c_str());
+        delete ml;
         llama_free(lctx);
         llama_free_model(model);
         return iparams;
     }
+
+    // the loader has moved its mmap mappings into the model; all later users
+    // (profiling etc.) run before this point, so it can go away
+    delete ml;
+    ml = nullptr;
 
     llama_perf_context_sync(lctx, model);
 
@@ -2525,7 +2532,9 @@ struct llama_model * llama_load_model_from_url(
         }
     }
 
-    return llama_load_model_from_file(path_model, params);
+    // shell only (like llama_model_alloc): the actual GGUF loading happens in
+    // llama_model_load() + llm_load_tensors() inside llama_init_from_gpt_params
+    return llama_model_alloc(path_model, params);
 }
 
 struct llama_model * llama_load_model_from_hf(

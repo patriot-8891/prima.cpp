@@ -675,7 +675,10 @@ int64_t llama_time_us(void) {
     return ggml_time_us();
 }
 
-struct llama_model * llama_load_model_from_file(const char * path_model, struct llama_model_params params) {
+    // Shell only: allocates the model, fills rpc_servers/devices. The actual
+    // GGUF loading (arch/hparams/vocab/tensors) is done by
+    // llama_load_model_from_file / llama_model_load + llm_load_tensors.
+struct llama_model * llama_model_alloc(const char * path_model, struct llama_model_params params) {
     ggml_time_init();
 
     llama_model * model = new llama_model;
@@ -729,6 +732,49 @@ struct llama_model * llama_load_model_from_file(const char * path_model, struct 
 
     (void)path_model;
 
+    return model;
+}
+
+// Full loader (upstream semantics): allocate the model shell, parse the GGUF
+// (arch/hparams/vocab) and load the weights. Old upstream examples
+// (llama-simple, llama-bench, tokenize, ...) rely on this.
+struct llama_model * llama_load_model_from_file(const char * path_model, struct llama_model_params params) {
+    if (path_model == nullptr) {
+        LLAMA_LOG_ERROR("%s: path_model is NULL\n", __func__);
+        return nullptr;
+    }
+
+    llama_model * model = llama_model_alloc(path_model, params);
+    if (model == nullptr) {
+        return nullptr;
+    }
+
+    llama_model_loader * ml = nullptr;
+    try {
+        ml = llama_model_load(path_model, model, &params);
+    } catch (const std::exception & err) {
+        LLAMA_LOG_ERROR("%s: failed to load model '%s': %s\n", __func__, path_model, err.what());
+        llama_free_model(model);
+        return nullptr;
+    }
+
+    if (!params.vocab_only) {
+        if (params.n_world == 1) {
+            // tensor loading distributes weights by n_layer_window; a
+            // single-process run owns every layer (mirrors
+            // llama_init_from_gpt_params_impl)
+            params.n_layer_window[0] = llama_model_n_layers(model);
+        }
+        if (llm_load_tensors(ml, model, params) < 0) {
+            LLAMA_LOG_ERROR("%s: failed to load tensors from '%s'\n", __func__, path_model);
+            delete ml;
+            llama_free_model(model);
+            return nullptr;
+        }
+    }
+
+    // the loader has moved its mmap mappings into the model and is not needed
+    delete ml;
     return model;
 }
 
