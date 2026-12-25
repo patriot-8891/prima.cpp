@@ -21,6 +21,7 @@ keep it byte-identical.
 | `world2-cross.sh` | `--world 2 -lw 16,8`, rank 1 on the remote host, rank 0 (master) here     |
 | `world3-cross.sh` | `--world 3 -lw 8,8,8`, ranks 2/1 on two hosts, master rank 0 here        |
 | `server.sh`       | `llama-server` in world 2: `/health`, `/completion`, `/v1/chat/completions` |
+| `tiny.sh`         | fast tier-1 checks on a synthetic 2-layer GGUF (no output assertions, exit codes only) |
 | `all.sh`          | runs the three local scripts, plus the cross-machine ones if `SRV1_SSH` is set |
 
 ## environment
@@ -51,3 +52,9 @@ keep it byte-identical.
   the recorded output
 * `tests/test-layer-window` covers the pure mapping functions without any
   model, device or socket: run it first, it fails in seconds
+* `tiny.sh` is the fast per-commit tier: it runs world 1, world 2 local
+  (`-lw '1,1'`) and a `llama-server` SIGINT teardown on a synthetic 2-layer
+  model (`scripts/gen_synthetic_gguf.py qwen2 ../test-qwen2.gguf`, ~230 KB,
+  loads in ~60 ms). Random weights → garbage text, so it asserts exit codes
+  only; use the 0.5B scripts for greedy-output parity. The tiny model cannot
+  drive the `-lw 16,8` / `-ngl 16` defaults (needs ≥ 24 layers)

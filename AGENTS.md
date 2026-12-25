@@ -205,7 +205,8 @@ Keep model files outside the repo (e.g. `/home/evm/Downloads/prima.cpp/`);
   generation. **On the RX 550 use `-ngl 8`** — `-ngl 99` needs ~4.3 GB
   VRAM and fails (`unable to allocate buffer`); the fork does not
   spill to host memory.
-- Synthetic rwkv6qwen2 for CI-ish checks: `gen_synthetic_gguf.py`.
+- Synthetic rwkv6qwen2 for CI-ish checks: `scripts/gen_synthetic_gguf.py`
+  (also `qwen2` etc.); see `scripts/smoke/tiny.sh` for the fast tier-1 set.
 Do not test with larger models.
 
 ## Key commands
@@ -319,7 +320,7 @@ so keep a reference clone to consult instead of guessing:
   prints `common_debug_cb_eval:`); compare per-op tensors by op + dims,
   block sums if element order differs.
 - **Synthetic rwkv6 models: `time_mix_lerp_fused` must be F32.** The
-  generator (`gen_synthetic_gguf.py`) keeps it in F32 (mirroring the
+  generator (`scripts/gen_synthetic_gguf.py`) keeps it in F32 (mirroring the
   upstream rwkv conversion); an older `f16-rwkv6qwen2.gguf` with an F16
   lerp_fused aborts on CPU (`ggml_compute_forward_add` GGML_ABORT).
   Vulkan tolerates the F16+F32 mix, so GPU-only world-1 testing hides
