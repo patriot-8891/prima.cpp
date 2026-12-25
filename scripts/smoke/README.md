@@ -38,15 +38,22 @@ keep it byte-identical.
 
 ## notes
 
-* workers are started first and killed by the script at the end. a worker
-  exiting with code `143` (SIGTERM) is expected - the fork has no clean STOP
-  signal for workers yet (see TODO.md)
 * the rank-1 CPU worker is what makes the cross-machine runs slow; do not
   "optimise" it away, the point of those scripts is the socket path
-* **`world2-cross.sh` / `world3-cross.sh` have not been executed as scripts
-  yet.** they encode the exact commands that were validated by hand on
-  host2 ↔ srv1 (stage 1a), but the ssh quoting/timing in them is untested —
-  run them once against a real second machine before trusting them in CI
+* `world2-cross.sh` / `world3-cross.sh` are validated end-to-end (2026-12-25,
+  host2 GPU ↔ srv1 Celeron CPU, 5/5 via `all.sh`). mechanics that matter:
+  - the ring addresses: **the master's `--next` is the worker's IP**
+    (`$SRV1_IP`), not its own; in world 3 the local rank 1 also points
+    `--next` at `$SRV1_IP` (rank 2). a wrong `--next` sends the device-info
+    into a port nobody listens on and the ring barrier deadlocks both ranks
+  - the srv1 worker runs as a **systemd transient unit**
+    (`systemd-run --unit=prima-smoke-r1/r2 --collect`): nohup/setsid over ssh
+    both die with the ssh session (systemd kills the session cgroup), and
+    the ssh client itself hangs until the worker exits. readiness is polled
+    on the worker's ZMQ endpoints (data 9000+rank, signal 10000+rank)
+    instead of sleeping
+  - use `pkill -x llama-cli`, never `pkill -f`: the `-f` pattern matches
+    the remote bash wrapper's own argv and kills the session shell
 * keep the prompt, the model and the sampling temperature unchanged - other
   values still make the test meaningful, but they no longer compare against
   the recorded output

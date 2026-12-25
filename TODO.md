@@ -213,25 +213,22 @@ intermixed with the fork's distributed code.
   still untested for `GGML_VULKAN=ON` and for end-to-end distributed runs
   — decide whether to maintain it or to delete the `src/CMakeLists.txt`
   claim of support.
-- [ ] **Public header leak**: `include/llama.h` does `#include "profiler.h"`
-  (a `common/` header, which itself includes `llama.h`) — every consumer of
-  `libllama` needs `common/` on the include path, and it forced a CMake
-  workaround in Stage 1a.1. Fix by moving `gpu_props` out of the public API
-  (upstream keeps `llama.h` self-contained) — belongs to Stage 2.0.
-  Partially mitigated (fork-fixes): `profiler.h` is now installed as a
-  PUBLIC_HEADER next to `llama.h`, and the header is C-compatible again
-  (`#ifdef __cplusplus` around `profiler.h`, `enum NodeType *`, C++-only
-  `llama_model_compute_buf_size`/`llama_decode` default arg) — `test-c.c`
-  compiles and links. The real fix above remains open.
+- [x] **Public header leak**: `include/llama.h` no longer includes
+  `common/profiler.h` (fixed in `9ed0268`): it forward-declares the opaque
+  profiler structs (`device_info`, `startup_args`, `model_flops`,
+  `model_params`, `model_bytes`, `llama_model_loader`) for C and C++ alike,
+  and `llama.h` is the only PUBLIC_HEADER. `gpu_props` is fully out of the
+  public API (upstream keeps `llama.h` self-contained) — nothing left here;
+  the C-compatibility work (`test-c` compiles and links) landed together
+  with the fix.
 
 - [ ] Do not mix this branch with the STOP/segfault fixes above; merge to
-  `research` only after the smoke set in AGENTS.md passes. On `fork-fixes`
-  the local set passed (world1, world2-local, server) plus
-  `tests/test-layer-window` / `test-c` / `test-arg-parser` (Makefile and
-  CMake). Cross-machine re-validated 2026-12-25 on srv1 with the new wire
-  format (both ranks same build, `b5831c8`): `world2-cross` and
-  `world3-cross` OK — the scripted `--next` ring addresses were wrong
-  (master pointed at itself; fixed per the AGENTS.md manual commands).
+  `research` only after the smoke set in AGENTS.md passes. On
+  `fix/tech-debt` the FULL set passed (2026-12-25): world1, world2-local,
+  server, and — after fixing the scripted `--next` ring addresses —
+  `world2-cross` / `world3-cross` on srv1 (both ranks same build, new wire
+  format), plus `tests/test-layer-window` / `test-c` / `test-arg-parser` /
+  `test-public-api` (Makefile and CMake).
 - [ ] Teardown topology messages can reach the next test's freshly bound
   sockets (`GGML_ASSERT(msgs.size()==1)` in `llama-dist.cpp` when a dying
   rank still sends while a new run binds the ring ports); `all.sh` now
