@@ -140,4 +140,4 @@ poetry.toml
 
 # fio
 fio_test*
-*.fio
+*.fio*.d
