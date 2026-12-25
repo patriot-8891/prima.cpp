@@ -193,6 +193,13 @@ struct llama_layer {
     struct ggml_tensor * ssm_a;
     struct ggml_tensor * ssm_d;
 
+    // qwen35 gated delta net (linear attention)
+    struct ggml_tensor * wqkv_gate;       // separate z/gate projection (when fused attn_qkvz is absent)
+    struct ggml_tensor * ssm_beta;
+    struct ggml_tensor * ssm_alpha;
+    struct ggml_tensor * ssm_beta_alpha_cat; // fused beta+alpha projection
+    struct ggml_tensor * ssm_norm;           // gated RMS norm over value heads
+
     // mamba bias
     struct ggml_tensor * ssm_conv1d_b;
     struct ggml_tensor * ssm_dt_b;
@@ -451,6 +458,15 @@ void llm_load_qwen3_tensors(
         bool                 set_needed);
 
 void llm_load_qwen3moe_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_qwen35_tensors(
         llama_model_loader & ml,
         llama_model        & model,
         llama_ctx_map      & ctx_map,

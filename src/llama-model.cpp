@@ -678,6 +678,49 @@ void llm_load_hparams(
                     default: model.type = e_model::MODEL_UNKNOWN;
                 }
             } break;
+        case LLM_ARCH_QWEN35:
+            {
+                ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
+
+                // linear attention (gated delta net) parameters
+                ml.get_key(LLM_KV_SSM_CONV_KERNEL,    hparams.ssm_d_conv,  false);
+                ml.get_key(LLM_KV_SSM_INNER_SIZE,     hparams.ssm_d_inner, false);
+                ml.get_key(LLM_KV_SSM_STATE_SIZE,     hparams.ssm_d_state, false);
+                ml.get_key(LLM_KV_SSM_TIME_STEP_RANK, hparams.ssm_dt_rank, false);
+                ml.get_key(LLM_KV_SSM_GROUP_COUNT,    hparams.ssm_n_group, false);
+
+                // rope.sections (t, h, w, e); text-only inference keeps all four
+                // positions equal, which is equivalent to neox rope
+                {
+                    std::array<uint32_t, 4> sections = {0, 0, 0, 0};
+                    if (ml.get_arr(LLM_KV_ROPE_DIMENSION_SECTIONS, sections, false)) {
+                        for (int i = 0; i < 4; ++i) hparams.rope_sections[i] = sections[i];
+                    }
+                }
+
+                // mark recurrent (linear attention) layers; MTP layers (none in
+                // this fork yet) would be dense attention-only
+                {
+                    std::array<uint32_t, 256> recr = {};
+                    if (ml.get_key_or_arr(LLM_KV_ATTENTION_RECURRENT_LAYERS, recr, hparams.n_layer, false)) {
+                        // list of 0/1 flags per layer
+                        for (uint32_t i = 0; i < hparams.n_layer; ++i) {
+                            hparams.set_recr(i, recr[i] != 0);
+                        }
+                    } else {
+                        uint32_t full_attn_interval = 4;
+                        if (ml.get_key(LLM_KV_FULL_ATTENTION_INTERVAL, full_attn_interval, false) && full_attn_interval > 0) {
+                            for (uint32_t i = 0; i < hparams.n_layer; ++i) {
+                                hparams.set_recr(i, (i + 1) % full_attn_interval != 0);
+                            }
+                        }
+                    }
+                }
+
+                switch (hparams.n_layer) {
+                    default: model.type = e_model::MODEL_UNKNOWN;
+                }
+            } break;
         case LLM_ARCH_PHI2:
             {
                 ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS, hparams.f_norm_eps);
@@ -2457,6 +2500,112 @@ void llm_load_qwen3_tensors(
     }
 }
 
+void llm_load_qwen35_tensors(
+    llama_model_loader & ml,
+    llama_model        & model,
+    std::map<ggml_backend_buffer_type_t, ggml_context *> & ctx_map,
+    uint32_t             n_world,
+    uint32_t             my_rank,
+    const uint32_t     * n_layer_window,
+    bool                 set_needed) {
+    const auto tn = LLM_TN(model.arch);
+
+    ggml_context * ctx_input        = nullptr;
+    ggml_context * ctx_output       = nullptr;
+    ggml_context * ctx_output_split = nullptr;
+
+    if (my_rank == 0) {
+        ctx_input        = ctx_map.at(model.buft_input.buft);
+        ctx_output       = ctx_map.at(model.buft_output.buft);
+        ctx_output_split = ctx_map.at(model.buft_output.buft_matrix);
+    }
+
+    auto ctx_for_layer       = [&](int i) { return ctx_map.at(model.buft_layer[i].buft); };
+    auto ctx_for_layer_split = [&](int i) { return ctx_map.at(model.buft_layer[i].buft_matrix); };
+
+    const llama_hparams hparams = model.hparams;
+    const int64_t n_embd        = hparams.n_embd;
+    const int64_t n_embd_gqa    = hparams.n_embd_v_gqa();
+    const int64_t n_embd_head_k = hparams.n_embd_head_k;
+    const int64_t n_ff          = hparams.n_ff();
+    const int64_t n_vocab       = hparams.n_vocab;
+    const int64_t n_layer       = hparams.n_layer;
+
+    // gated delta net geometry (see llama_model_qwen35::load_arch_tensors upstream)
+    const int64_t head_k_dim  = hparams.ssm_d_state;
+    const int64_t n_k_heads   = hparams.ssm_n_group;
+    const int64_t n_v_heads   = hparams.ssm_dt_rank;
+    const int64_t key_dim     = head_k_dim * n_k_heads;
+    const int64_t value_dim   = head_k_dim * n_v_heads; // head_v_dim == ssm_d_state
+    const int64_t conv_dim    = key_dim * 2 + value_dim;
+
+    if (my_rank == 0) {
+        // token embedding
+        model.tok_embd    = ml.create_tensor(ctx_input, tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0, set_needed);
+
+        // output
+        model.output_norm = ml.create_tensor(ctx_output, tn(LLM_TENSOR_OUTPUT_NORM, "weight"), {n_embd}, 0, set_needed);
+        model.output      = ml.create_tensor(ctx_output_split, tn(LLM_TENSOR_OUTPUT, "weight"), {n_embd, n_vocab}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+
+        // if output is NULL, init from the input tok embed
+        if (model.output == NULL) {
+            model.output = ml.create_tensor(ctx_output, tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, llama_model_loader::TENSOR_DUPLICATED, set_needed);
+        }
+    }
+
+    for (int i = 0; i < n_layer; ++i) {
+        if (!this_layer_is_mine(i, n_world, my_rank, n_layer_window)) {
+            continue;
+        }
+
+        int local_i = map_layer_to_local_id(i, n_world, my_rank, n_layer_window);
+        ggml_context * ctx_layer = ctx_for_layer(local_i);
+        ggml_context * ctx_split = ctx_for_layer_split(local_i);
+
+        auto & layer = model.layers[local_i];
+
+        layer.attn_norm      = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_NORM,       "weight", i), {n_embd}, 0, set_needed);
+        layer.attn_post_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_POST_NORM,  "weight", i), {n_embd}, 0, set_needed);
+
+        if (!hparams.is_recr(i)) {
+            // full attention layer: fused Q+gate projection (2x head dim), separate K/V
+            layer.wq = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_Q, "weight", i), {n_embd, n_embd_head_k * hparams.n_head() * 2}, 0, set_needed);
+            layer.wk = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_K, "weight", i), {n_embd, n_embd_gqa}, 0, set_needed);
+            layer.wv = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_V, "weight", i), {n_embd, n_embd_gqa}, 0, set_needed);
+            layer.wo = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_OUT, "weight", i), {n_embd_head_k * hparams.n_head(), n_embd}, 0, set_needed);
+
+            // QK-norm
+            layer.attn_q_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_Q_NORM, "weight", i), {n_embd_head_k}, 0, set_needed);
+            layer.attn_k_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_K_NORM, "weight", i), {n_embd_head_k}, 0, set_needed);
+        } else {
+            // linear attention (gated delta net) layer
+            layer.wqkv_gate = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_QKV_GATE, "weight", i), {n_embd, key_dim * 2 + value_dim * 2}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+            if (!layer.wqkv_gate) {
+                layer.wqkv      = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_QKV,  "weight", i), {n_embd, key_dim * 2 + value_dim}, 0, set_needed);
+                layer.wqkv_gate = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_GATE, "weight", i), {n_embd, value_dim}, 0, set_needed);
+            }
+
+            layer.ssm_conv1d = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_SSM_CONV1D, "weight", i), {hparams.ssm_d_conv, conv_dim}, 0, set_needed);
+            layer.ssm_dt     = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_SSM_DT,     "bias",   i), {hparams.ssm_dt_rank}, 0, set_needed);
+            layer.ssm_a      = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_SSM_A_NOSCAN,       i), {hparams.ssm_dt_rank}, 0, set_needed);
+
+            layer.ssm_beta_alpha_cat = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_BETA_ALPHA_CAT, "weight", i), {n_embd, n_v_heads * 2}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+            if (!layer.ssm_beta_alpha_cat) {
+                layer.ssm_beta  = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_BETA,  "weight", i), {n_embd, n_v_heads}, 0, set_needed);
+                layer.ssm_alpha = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_ALPHA, "weight", i), {n_embd, n_v_heads}, 0, set_needed);
+            }
+
+            layer.ssm_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_SSM_NORM, "weight", i), {head_k_dim}, 0, set_needed);
+            layer.ssm_out  = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_OUT,  "weight", i), {value_dim, n_embd}, 0, set_needed);
+        }
+
+        // feed-forward
+        layer.ffn_gate = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd, n_ff}, 0, set_needed);
+        layer.ffn_down = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0, set_needed);
+        layer.ffn_up   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff}, 0, set_needed);
+    }
+}
+
 void llm_load_gemma3_tensors(
     llama_model_loader & ml,
     llama_model        & model,
@@ -3277,6 +3426,9 @@ static bool llm_load_tensors_impl(
                 break;
             case LLM_ARCH_QWEN3MOE:
                 llm_load_qwen3moe_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);
+                break;
+            case LLM_ARCH_QWEN35:
+                llm_load_qwen35_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);
                 break;
             case LLM_ARCH_QWEN2MOE:
                 llm_load_qwen2moe_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);

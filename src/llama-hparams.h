@@ -92,7 +92,20 @@ struct llama_hparams {
     uint32_t ssm_d_inner = 0;
     uint32_t ssm_d_state = 0;
     uint32_t ssm_dt_rank = 0;
+    uint32_t ssm_n_group = 0;
     bool ssm_dt_b_c_rms = false;
+
+    // hybrid recurrent/attention layer mix (qwen35): bit per layer, 256 layers max
+    uint64_t recr_mask[4] = {0, 0, 0, 0};
+
+    // mrope sections (t, h, w, e); all-zero means plain rope
+    uint32_t rope_sections[4] = {0, 0, 0, 0};
+
+    bool is_recr(uint32_t il) const { return (recr_mask[il >> 6] >> (il & 63)) & 1ull; }
+    void set_recr(uint32_t il, bool v) {
+        if (v) recr_mask[il >> 6] |=  (1ull << (il & 63));
+        else   recr_mask[il >> 6] &= ~(1ull << (il & 63));
+    }
 
     float f_clamp_kqv      = 0.0f;
     float f_max_alibi_bias = 0.0f;
@@ -148,7 +161,13 @@ struct llama_hparams {
         if (this->ssm_d_inner != other.ssm_d_inner) return true;
         if (this->ssm_d_state != other.ssm_d_state) return true;
         if (this->ssm_dt_rank != other.ssm_dt_rank) return true;
+        if (this->ssm_n_group != other.ssm_n_group) return true;
         if (this->ssm_dt_b_c_rms != other.ssm_dt_b_c_rms) return true;
+
+        for (int i = 0; i < 4; ++i) {
+            if (this->recr_mask[i]     != other.recr_mask[i])     return true;
+            if (this->rope_sections[i] != other.rope_sections[i]) return true;
+        }
 
         if (this->rescale_every_n_layers != other.rescale_every_n_layers) return true;
         if (this->time_mix_extra_dim     != other.time_mix_extra_dim)     return true;
