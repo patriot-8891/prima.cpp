@@ -1036,6 +1036,10 @@ struct ggml_cgraph * llm_build_context::build_k_shift() {
     ggml_set_input(lctx.inp_K_shift);
 
     for (int il = 0; il < (int)kv_self.k_l.size(); ++il) {
+        if (kv_self.k_l[il] == nullptr) {
+            // layer not owned by this cache (hybrid recurrent model)
+            continue;
+        }
         const int64_t n_head_kv = hparams.n_head_kv(il);
         const int64_t n_embd_k_gqa = hparams.n_embd_k_gqa(il);
         struct ggml_tensor * rope_factors = build_rope_factors(il);
@@ -1099,6 +1103,10 @@ struct ggml_cgraph * llm_build_context::build_defrag(const std::vector<uint32_t>
         }
 
         for (int il = 0; il < n_layer; ++il) {
+            if (kv_self.k_l[il] == nullptr || kv_self.v_l[il] == nullptr) {
+                // layer not owned by this cache (hybrid recurrent model)
+                continue;
+            }
             const int64_t n_embd_k_gqa = hparams.n_embd_k_gqa(il);
             const int64_t n_embd_v_gqa = hparams.n_embd_v_gqa(il);
 

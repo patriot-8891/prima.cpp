@@ -26,7 +26,8 @@ bool      llama_kv_cache_init(
                                 ggml_type   type_k,
                                 ggml_type   type_v,
                                  uint32_t   kv_size,
-                                     bool   offload);
+                                     bool   offload,
+                                     int    layer_mode = 0); // 0 = all layers, 1 = attention-only layers (hybrid), 2 = recurrent-only layers (hybrid)
 bool      llama_kv_cache_find_slot(struct llama_kv_cache & cache, const struct llama_ubatch & batch);
 bool      llama_kv_cache_seq_rm(
                   struct llama_kv_cache & cache,

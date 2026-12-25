@@ -717,6 +717,20 @@ void llm_load_hparams(
                     }
                 }
 
+                // gated delta net geometry: derive the conv/state row sizes used
+                // by the KV cache. Per-head layout (see llm_load_qwen35_tensors):
+                //   head_k_dim = ssm_d_state, n_k = ssm_n_group, n_v = ssm_dt_rank
+                //   conv_dim   = 2*key_dim + value_dim = ssm_d_state * (2*n_k + n_v)
+                //   ssm state  = head_v_dim x head_k_dim x n_v = ssm_d_state^2 * n_v
+                {
+                    const uint32_t conv_dim = hparams.ssm_d_state * (2 * hparams.ssm_n_group + hparams.ssm_dt_rank);
+                    if (conv_dim > 0) {
+                        hparams.ssm_d_inner         = conv_dim;
+                        hparams.n_embd_k_s_override = (hparams.ssm_d_conv > 0 ? hparams.ssm_d_conv - 1 : 0) * conv_dim;
+                        hparams.n_embd_v_s_override = hparams.ssm_d_state * hparams.ssm_d_state * hparams.ssm_dt_rank;
+                    }
+                }
+
                 switch (hparams.n_layer) {
                     default: model.type = e_model::MODEL_UNKNOWN;
                 }

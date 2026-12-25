@@ -1481,6 +1481,31 @@ static void llama_kv_cache_layer_sizes(
     }
 }
 
+// hybrid models (qwen35) use two caches: attention layers keep a normal
+// token-level K/V cache (kv_self), recurrent layers keep a fixed number of
+// F32 state rows per sequence (kv_recur)
+static void llama_kv_cache_layer_sizes_hybrid(
+             const struct llama_hparams & hparams,
+                   ggml_type              type_k,
+                   ggml_type              type_v,
+                   int64_t                n_kv_attn,
+                   int64_t                n_kv_recr,
+                   uint64_t             * nb_k,
+                   uint64_t             * nb_v) {
+    const int64_t n_embd_k_s = hparams.n_embd_k_s();
+    const int64_t n_embd_v_s = hparams.n_embd_v_s();
+    for (int il = 0; il < (int) hparams.n_layer; il++) {
+        if (hparams.is_recr(il)) {
+            // recurrent layer: state rows only, always F32
+            *nb_k += ggml_row_size(GGML_TYPE_F32, n_embd_k_s * n_kv_recr);
+            *nb_v += ggml_row_size(GGML_TYPE_F32, n_embd_v_s * n_kv_recr);
+        } else {
+            *nb_k += ggml_row_size(type_k, (int64_t) hparams.n_embd_k_gqa(il) * n_kv_attn);
+            *nb_v += ggml_row_size(type_v, (int64_t) hparams.n_embd_v_gqa(il) * n_kv_attn);
+        }
+    }
+}
+
 void llama_total_kv_size(
                             uint64_t * cpu_cache,
                             uint64_t * gpu_cache,
@@ -1489,14 +1514,21 @@ void llama_total_kv_size(
                                 bool   use_gpu) {
     const llama_hparams & hparams = model->hparams;
     const bool recurrent = llama_model_is_recurrent(model);
-    // recurrent models keep a fixed number of cells per sequence and hold
-    // the states in f32 (see llama_kv_cache_init() in llama-context.cpp)
-    const ggml_type type_k = recurrent ? GGML_TYPE_F32 : cparams.type_k;
-    const ggml_type type_v = recurrent ? GGML_TYPE_F32 : cparams.type_v;
-    const int64_t n_kv = recurrent ? std::max(1u, cparams.n_seq_max) : cparams.n_ctx;
+    const bool hybrid    = llama_model_is_hybrid(model);
+    // pure-recurrent models keep a fixed number of cells per sequence and hold
+    // the states in f32 (see llama_kv_cache_init() in llama-context.cpp);
+    // hybrid models keep a regular cache for the attention layers
+    const ggml_type type_k = (recurrent && !hybrid) ? GGML_TYPE_F32 : cparams.type_k;
+    const ggml_type type_v = (recurrent && !hybrid) ? GGML_TYPE_F32 : cparams.type_v;
+    const int64_t n_kv = (recurrent && !hybrid) ? std::max(1u, cparams.n_seq_max) : cparams.n_ctx;
 
     uint64_t nb_k = 0, nb_v = 0;
-    llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
+    if (hybrid) {
+        llama_kv_cache_layer_sizes_hybrid(hparams, type_k, type_v, n_kv,
+            std::max(1u, cparams.n_seq_max), &nb_k, &nb_v);
+    } else {
+        llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
+    }
     const uint64_t nb = nb_k + nb_v;
 
     if (use_gpu) {
@@ -1521,15 +1553,21 @@ void llama_kv_size(
     const int64_t n_history   = cparams.n_predict;
     const int64_t n_pad       = cparams.flash_attn ? 256u : 32u;
     const bool recurrent      = llama_model_is_recurrent(model);
-    const ggml_type type_k    = recurrent ? GGML_TYPE_F32 : cparams.type_k;
-    const ggml_type type_v    = recurrent ? GGML_TYPE_F32 : cparams.type_v;
-    // recurrent models keep a fixed number of cells per sequence
+    const bool hybrid         = llama_model_is_hybrid(model);
+    const ggml_type type_k    = (recurrent && !hybrid) ? GGML_TYPE_F32 : cparams.type_k;
+    const ggml_type type_v    = (recurrent && !hybrid) ? GGML_TYPE_F32 : cparams.type_v;
+    // pure-recurrent models keep a fixed number of cells per sequence
     // (llama_kv_cache_init() in llama-context.cpp)
-    const int64_t n_kv        = recurrent ? std::max(1u, cparams.n_seq_max)
+    const int64_t n_kv        = (recurrent && !hybrid) ? std::max(1u, cparams.n_seq_max)
                                           : std::min(n_ctx, std::max(n_pad, GGML_PAD(n_history, n_pad)));
 
     uint64_t nb_k = 0, nb_v = 0;
-    llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
+    if (hybrid) {
+        llama_kv_cache_layer_sizes_hybrid(hparams, type_k, type_v, n_kv,
+            std::max(1u, cparams.n_seq_max), &nb_k, &nb_v);
+    } else {
+        llama_kv_cache_layer_sizes(hparams, type_k, type_v, n_kv, &nb_k, &nb_v);
+    }
     const int64_t nb = nb_k + nb_v;
 
     if (use_gpu) {
@@ -1663,7 +1701,9 @@ void llama_model_n_flops(
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, n_embd); // norm weights
                 n_bytes->nb_attn_norm_w = std::max(n_bytes->nb_attn_norm_w, (int64_t)ggml_nbytes(cur));
             } else if (blk_suffix == "attn_q.weight") {
-                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_embd);
+                // qwen35: fused Q+gate projection, twice the usual width
+                const int64_t q_width_mul = model->arch == LLM_ARCH_QWEN35 ? 2 : 1;
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_embd * q_width_mul);
                 count_n_flops (n_flops,  GGML_TYPE_F32, PROFILER_LAYER_BACKEND, 2.5 * n_embd);  // rope
                 n_bytes->nb_attn_q_w = std::max(n_bytes->nb_attn_q_w, (int64_t)ggml_nbytes(cur));
             } else if (blk_suffix == "attn_k.weight") {
@@ -1702,6 +1742,16 @@ void llama_model_n_flops(
                     count_n_flops (n_flops,  GGML_TYPE_F32, PROFILER_LAYER_BACKEND, 2 * n_embd * n_embd);
                     n_bytes->nb_attn_q_w = std::max(n_bytes->nb_attn_q_w, (int64_t)ggml_nbytes(cur));
                 }
+            } else if (blk_suffix.compare(0, 8, "attn_qkv") == 0 ||
+                       blk_suffix.compare(0, 9, "attn_gate") == 0 ||
+                       blk_suffix.compare(0, 4, "ssm_") == 0) {
+                // qwen35: linear-attention (gated delta net) projections (attn_qkv,
+                // attn_qkv_gate, attn_gate), conv1d (ssm_conv1d) and the elementwise /
+                // normalization tensors (ssm_dt, ssm_a, ssm_beta, ssm_alpha,
+                // ssm_beta_alpha, ssm_norm, ssm_out). Matmul-like tensors cost
+                // 2 flops per element; the elementwise ones are slightly
+                // overestimated, which is acceptable for scheduling purposes
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * ggml_nelements(cur));
             } else if (blk_suffix == "attn_q.bias" || blk_suffix == "attn_k.bias" || blk_suffix == "attn_v.bias" || blk_suffix == "blk.0.attn_output.bias" || blk_suffix == "ffn_down.bias") {
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, n_embd);
             } else if (blk_suffix == "ffn_gate.bias" || blk_suffix == "ffn_up.bias") {
@@ -1820,8 +1870,23 @@ bool llama_model_is_recurrent(const struct llama_model * model) {
         case LLM_ARCH_MAMBA:  return true;
         case LLM_ARCH_RWKV6:  return true;
         case LLM_ARCH_RWKV6QWEN2:  return true;
+        case LLM_ARCH_QWEN35: return true; // hybrid: most layers are gated delta net (see llama_model_is_hybrid)
         default:              return false;
     }
+}
+
+// hybrid recurrent/attention model (qwen35): recurrent, but with some full
+// attention layers, so it needs two KV caches (see llama_context::kv_recur)
+bool llama_model_is_hybrid(const struct llama_model * model) {
+    if (!llama_model_is_recurrent(model)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < model->hparams.n_layer; ++i) {
+        if (!model->hparams.is_recr(i)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 struct llama_lora_adapter * llama_lora_adapter_init(struct llama_model * model, const char * path_lora) {
@@ -2033,6 +2098,9 @@ int32_t llama_get_kv_cache_used_cells(const struct llama_context * ctx) {
 
 void llama_kv_cache_clear(struct llama_context * ctx) {
     llama_kv_cache_clear(ctx->kv_self);
+    if (ctx->kv_self.hybrid) {
+        llama_kv_cache_clear(ctx->kv_recur);
+    }
 }
 
 void llama_send_kv_cache_clear(struct llama_context * ctx) {
@@ -2051,7 +2119,11 @@ void llama_send_kv_cache_clear(struct llama_context * ctx) {
 }
 
 bool llama_kv_cache_seq_rm(struct llama_context * ctx, llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
-    return llama_kv_cache_seq_rm(ctx->kv_self, seq_id, p0, p1);
+    bool ok = llama_kv_cache_seq_rm(ctx->kv_self, seq_id, p0, p1);
+    if (ctx->kv_self.hybrid) {
+        ok &= llama_kv_cache_seq_rm(ctx->kv_recur, seq_id, p0, p1);
+    }
+    return ok;
 }
 
 void llama_send_kv_cache_seq_rm(struct llama_context * ctx, llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
@@ -2076,6 +2148,9 @@ void llama_kv_cache_seq_cp(struct llama_context * ctx, llama_seq_id seq_id_src, 
         return;
     }
     llama_kv_cache_seq_cp(ctx->kv_self, seq_id_src, seq_id_dst, p0, p1);
+    if (ctx->kv_self.hybrid) {
+        llama_kv_cache_seq_cp(ctx->kv_recur, seq_id_src, seq_id_dst, p0, p1);
+    }
 }
 
 void llama_send_kv_cache_seq_cp(struct llama_context * ctx, llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
@@ -2098,6 +2173,9 @@ void llama_send_kv_cache_seq_cp(struct llama_context * ctx, llama_seq_id seq_id_
 
 void llama_kv_cache_seq_keep(struct llama_context * ctx, llama_seq_id seq_id) {
     llama_kv_cache_seq_keep(ctx->kv_self, seq_id);
+    if (ctx->kv_self.hybrid) {
+        llama_kv_cache_seq_keep(ctx->kv_recur, seq_id);
+    }
 }
 
 void llama_send_kv_cache_seq_keep(struct llama_context * ctx, llama_seq_id seq_id) {
@@ -2121,6 +2199,9 @@ void llama_kv_cache_seq_add(struct llama_context * ctx, llama_seq_id seq_id, lla
     }
 
     llama_kv_cache_seq_add(ctx->kv_self, seq_id, p0, p1, delta);
+    if (ctx->kv_self.hybrid) {
+        llama_kv_cache_seq_add(ctx->kv_recur, seq_id, p0, p1, delta);
+    }
 }
 
 void llama_send_kv_cache_seq_add(struct llama_context * ctx, llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos delta) {
@@ -2147,6 +2228,9 @@ void llama_kv_cache_seq_div(struct llama_context * ctx, llama_seq_id seq_id, lla
     }
 
     llama_kv_cache_seq_div(ctx->kv_self, seq_id, p0, p1, d);
+    if (ctx->kv_self.hybrid) {
+        llama_kv_cache_seq_div(ctx->kv_recur, seq_id, p0, p1, d);
+    }
 }
 
 void llama_send_kv_cache_seq_div(struct llama_context * ctx, llama_seq_id seq_id, llama_pos p0, llama_pos p1, int d) {

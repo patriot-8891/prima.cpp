@@ -65,6 +65,10 @@ struct llama_context {
     struct llama_cparams        cparams;
     struct llama_sbatch         sbatch;
     struct llama_kv_cache       kv_self;
+    // hybrid recurrent/attention models (qwen35): second cache holding the
+    // conv/ssm states of the recurrent (linear attention) layers; for
+    // non-hybrid models it is left empty
+    struct llama_kv_cache       kv_recur;
     struct llama_control_vector cvec;
 
     std::unordered_map<struct llama_lora_adapter *, float> lora_adapters;

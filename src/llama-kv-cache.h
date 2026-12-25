@@ -37,6 +37,8 @@ struct llama_kv_cache {
     bool has_shift = false;
     bool do_defrag = false;
     bool recurrent = false; // with recurrent state models, a cell can hold the state for more than one past token
+    bool hybrid    = false; // one of the two caches of a hybrid recurrent/attention model (qwen35):
+                            // this cache holds only its own layers, without the shared state slot
     bool v_trans   = true;  // the value tensor is transposed
 
     // Note: The value of head isn't only used to optimize searching

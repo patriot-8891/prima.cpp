@@ -95,6 +95,12 @@ struct llama_hparams {
     uint32_t ssm_n_group = 0;
     bool ssm_dt_b_c_rms = false;
 
+    // explicit per-arch recurrent state sizes (qwen35: the gated delta net
+    // conv/state rows don't follow the generic mamba formulas, so the model
+    // loader sets them explicitly; 0 = use the generic formula below)
+    uint32_t n_embd_k_s_override = 0;
+    uint32_t n_embd_v_s_override = 0;
+
     // hybrid recurrent/attention layer mix (qwen35): bit per layer, 256 layers max
     uint64_t recr_mask[4] = {0, 0, 0, 0};
 
@@ -163,6 +169,9 @@ struct llama_hparams {
         if (this->ssm_dt_rank != other.ssm_dt_rank) return true;
         if (this->ssm_n_group != other.ssm_n_group) return true;
         if (this->ssm_dt_b_c_rms != other.ssm_dt_b_c_rms) return true;
+
+        if (this->n_embd_k_s_override != other.n_embd_k_s_override) return true;
+        if (this->n_embd_v_s_override != other.n_embd_v_s_override) return true;
 
         for (int i = 0; i < 4; ++i) {
             if (this->recr_mask[i]     != other.recr_mask[i])     return true;
@@ -268,6 +277,10 @@ struct llama_hparams {
     }
 
     uint32_t n_embd_k_s() const { // dimension of the rolling state embeddings
+        // per-arch override (qwen35 gated delta net conv state)
+        if (n_embd_k_s_override != 0) {
+            return n_embd_k_s_override;
+        }
         // corresponds to Mamba's conv_states size or RWKV's token_shift states size
         if (wkv_head_size != 0) {
             // for RWKV models (token_shift_count = 2 for classic RWKV6,
@@ -281,6 +294,10 @@ struct llama_hparams {
     }
 
     uint32_t n_embd_v_s() const { // dimension of the recurrent state embeddings
+        // per-arch override (qwen35 gated delta net ssm state)
+        if (n_embd_v_s_override != 0) {
+            return n_embd_v_s_override;
+        }
         if (wkv_head_size != 0) {
             // corresponds to RWKV's wkv_states size
             return n_embd * wkv_head_size;

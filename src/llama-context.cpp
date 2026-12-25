@@ -82,7 +82,8 @@ bool llama_kv_cache_init(
                          ggml_type   type_k,
                          ggml_type   type_v,
                           uint32_t   kv_size,
-                              bool   offload) {
+                              bool   offload,
+                              int    layer_mode) {
     const llama_model & model            = ctx->model;
     const llama_cparams & cparams        = ctx->cparams;
     const struct llama_hparams & hparams = model.hparams;
@@ -91,8 +92,20 @@ bool llama_kv_cache_init(
     const uint32_t my_rank               = cparams.rank;
     const uint32_t * n_layer_window      = cparams.n_layer_window;
 
+    // layer_mode: 0 = all layers (default), 1 = attention-only layers of a
+    // hybrid model (kv_self), 2 = recurrent-only layers of a hybrid model
+    // (kv_recur). Layers skipped by the mode get null k_l/v_l entries.
+    GGML_ASSERT(layer_mode == 0 || layer_mode == 1 || layer_mode == 2);
+
     cache.has_shift = false;
-    cache.recurrent = llama_model_is_recurrent(&model);
+    cache.do_defrag = false;
+    if (layer_mode == 0) {
+        cache.recurrent = llama_model_is_recurrent(&model);
+        cache.hybrid    = false;
+    } else {
+        cache.recurrent = layer_mode == 2;
+        cache.hybrid    = true;
+    }
     cache.v_trans   = !cache.recurrent && !cparams.flash_attn;
     cache.head = 0;
     cache.size = kv_size;
@@ -101,6 +114,15 @@ bool llama_kv_cache_init(
     cache.type_v = type_v;
     cache.cells.clear();
     cache.cells.resize(kv_size);
+
+    // does this layer belong to this cache?
+    auto layer_in_cache = [&](int64_t i) {
+        switch (layer_mode) {
+            case 1:  return !hparams.is_recr(i);
+            case 2:  return  hparams.is_recr(i);
+            default: return true;
+        }
+    };
 
     // count used buffer types
     std::map<ggml_backend_buffer_type_t, int> buft_layer_count;
@@ -111,9 +133,13 @@ bool llama_kv_cache_init(
         if (!this_layer_is_mine(i, n_world, my_rank, n_layer_window)) {
             continue;
         }
-        
+
         local_i = map_layer_to_local_id(i, n_world, my_rank, n_layer_window);
         GGML_ASSERT(local_i != -1);
+
+        if (!layer_in_cache(i)) {
+            continue;
+        }
 
         if (offload) {
             buft_layer_count[model.buft_layer[local_i].buft]++;
@@ -151,9 +177,19 @@ bool llama_kv_cache_init(
         }
         int local_i = map_layer_to_local_id(i, n_world, my_rank, n_layer_window);
         GGML_ASSERT(local_i != -1);
-        
-        const uint32_t n_embd_k_gqa = hparams.n_embd_k_gqa(i) + hparams.n_embd_k_s();
-        const uint32_t n_embd_v_gqa = hparams.n_embd_v_gqa(i) + hparams.n_embd_v_s();
+
+        if (!layer_in_cache(i)) {
+            // layer not owned by this cache (hybrid model): keep a null slot
+            // so that k_l/v_l stay aligned with the local layer ids
+            cache.k_l.push_back(nullptr);
+            cache.v_l.push_back(nullptr);
+            continue;
+        }
+
+        const bool has_attn = layer_mode != 2;
+        const bool has_ssm  = layer_mode != 1;
+        const uint32_t n_embd_k_gqa = (has_attn ? hparams.n_embd_k_gqa(i) : 0) + (has_ssm ? hparams.n_embd_k_s() : 0);
+        const uint32_t n_embd_v_gqa = (has_attn ? hparams.n_embd_v_gqa(i) : 0) + (has_ssm ? hparams.n_embd_v_s() : 0);
 
         struct ggml_context * ctx = offload ? ctx_map.at(model.buft_layer[local_i].buft) : cache.ctxs.front();
         ggml_tensor * k = ggml_new_tensor_1d(ctx, type_k, n_embd_k_gqa * kv_size);  
@@ -1370,8 +1406,10 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
         }
     }
 
-    if (kv_self.recurrent) {
-        const int64_t n_kv = kv_self.n;
+    if (kv_self.recurrent || kv_self.hybrid) {
+        // hybrid models keep the recurrent states in the separate kv_recur cache
+        llama_kv_cache & kv_recr = kv_self.hybrid ? lctx.kv_recur : lctx.kv_self;
+        const int64_t n_kv = kv_recr.n;
 
         if (lctx.inp_s_mask) {
             GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_s_mask->buffer));
@@ -1379,8 +1417,8 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
 
             // clear unused states
             for (int i = 0; i < n_kv; ++i) {
-                const uint32_t  cell_id = i + kv_self.head;
-                llama_kv_cell & kv_cell = lctx.kv_self.cells[cell_id];
+                const uint32_t  cell_id = i + kv_recr.head;
+                llama_kv_cell & kv_cell = kv_recr.cells[cell_id];
 
                 data[i] = (float) (kv_cell.src >= 0);
 
@@ -1397,11 +1435,11 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
 
             // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
             for (uint32_t i = 0; i < n_kv; ++i) {
-                const uint32_t  cell_id = i + kv_self.head;
-                llama_kv_cell & kv_cell = lctx.kv_self.cells[cell_id];
+                const uint32_t  cell_id = i + kv_recr.head;
+                llama_kv_cell & kv_cell = kv_recr.cells[cell_id];
 
                 // prevent out-of-bound sources
-                if (kv_cell.src < 0 || (uint32_t) kv_cell.src >= kv_self.size) {
+                if (kv_cell.src < 0 || (uint32_t) kv_cell.src >= kv_recr.size) {
                     kv_cell.src = cell_id;
                 }
 
@@ -1976,6 +2014,11 @@ int llama_decode_internal(
             }
 
             if (!llama_kv_cache_find_slot(kv_self, ubatch)) {
+                return 1;
+            }
+
+            // hybrid models: allocate the state cell for the recurrent layers too
+            if (kv_self.hybrid && !llama_kv_cache_find_slot(lctx.kv_recur, ubatch)) {
                 return 1;
             }
 
@@ -2916,8 +2959,12 @@ void * llama_context_setup_backend(
     ggml_type type_k = params.type_k;
     ggml_type type_v = params.type_v;
 
-    // Mamba only needs a constant number of KV cache cells per sequence
-    if (llama_model_is_recurrent(model)) {
+    const bool hybrid = llama_model_is_hybrid(model);
+
+    // pure recurrent models only need a constant number of KV cache cells per
+    // sequence; hybrid models (qwen35) keep a regular cache for the attention
+    // layers and get a second, state-only cache (kv_recur) below
+    if (llama_model_is_recurrent(model) && !hybrid) {
         // Mamba needs at least as many KV cells as there are sequences kept at any time
         kv_size = std::max((uint32_t) 1, cparams.n_seq_max);
         // it's probably best to keep as much precision as possible for the states
@@ -3074,8 +3121,17 @@ void * llama_context_setup_backend(
             }
         }
 
-        if (!llama_kv_cache_init(ctx->kv_self, ctx, type_k, type_v, kv_size, cparams.offload_kqv)) {
+        if (!llama_kv_cache_init(ctx->kv_self, ctx, type_k, type_v, kv_size, cparams.offload_kqv, hybrid ? 1 : 0)) {
             LLAMA_LOG_ERROR("%s: llama_kv_cache_init() failed for self-attention cache\n", __func__);
+            llama_free(ctx);
+            return nullptr;
+        }
+
+        // hybrid models (qwen35): second cache with the conv/ssm states of the
+        // recurrent layers, one fixed-size cell per sequence, always F32
+        if (hybrid && !llama_kv_cache_init(ctx->kv_recur, ctx, GGML_TYPE_F32, GGML_TYPE_F32,
+                    std::max((uint32_t) 1, cparams.n_seq_max), cparams.offload_kqv, 2)) {
+            LLAMA_LOG_ERROR("%s: llama_kv_cache_init() failed for recurrent-state cache\n", __func__);
             llama_free(ctx);
             return nullptr;
         }
@@ -3085,17 +3141,32 @@ void * llama_context_setup_backend(
             size_t memory_size_v = 0;
 
             for (auto & k : ctx->kv_self.k_l) {
-                memory_size_k += ggml_nbytes(k);
+                if (k) memory_size_k += ggml_nbytes(k);
             }
 
             for (auto & v : ctx->kv_self.v_l) {
-                memory_size_v += ggml_nbytes(v);
+                if (v) memory_size_v += ggml_nbytes(v);
             }
 
             LLAMA_LOG_INFO("%s: KV self size  = %7.2f MiB, K (%s): %7.2f MiB, V (%s): %7.2f MiB\n", __func__,
                 (float)(memory_size_k + memory_size_v) / (1024.0f * 1024.0f),
                 ggml_type_name(type_k), (float)memory_size_k / (1024.0f * 1024.0f),
                 ggml_type_name(type_v), (float)memory_size_v / (1024.0f * 1024.0f));
+
+            if (hybrid) {
+                size_t memory_size_k_r = 0;
+                size_t memory_size_v_r = 0;
+                for (auto & k : ctx->kv_recur.k_l) {
+                    if (k) memory_size_k_r += ggml_nbytes(k);
+                }
+                for (auto & v : ctx->kv_recur.v_l) {
+                    if (v) memory_size_v_r += ggml_nbytes(v);
+                }
+                LLAMA_LOG_INFO("%s: KV recurrent-state size = %7.2f MiB, conv: %7.2f MiB, ssm: %7.2f MiB\n", __func__,
+                    (float)(memory_size_k_r + memory_size_v_r) / (1024.0f * 1024.0f),
+                    (float)memory_size_k_r / (1024.0f * 1024.0f),
+                    (float)memory_size_v_r / (1024.0f * 1024.0f));
+            }
         }
 
         // graph outputs buffer, reserve for rank 0 only

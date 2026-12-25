@@ -120,6 +120,11 @@ struct llama_data_write {
         const struct llama_kv_cache & kv_self = ctx->kv_self;
         const struct llama_hparams & hparams = ctx->model.hparams;
 
+        if (kv_self.hybrid) {
+            // TODO: support saving/restoring both caches of a hybrid model
+            GGML_ABORT("state save is not supported for hybrid recurrent/attention models (qwen35) yet");
+        }
+
         const uint32_t v_trans = kv_self.v_trans ? 1 : 0;
         const uint32_t n_layer = hparams.n_layer;
 
@@ -429,6 +434,11 @@ struct llama_data_read {
     bool read_kv_cache_data(struct llama_context * ctx, uint32_t cell_count) {
         const struct llama_hparams & hparams = ctx->model.hparams;
         struct llama_kv_cache & kv_self = ctx->kv_self;
+        if (kv_self.hybrid) {
+            // TODO: support saving/restoring both caches of a hybrid model
+            LLAMA_LOG_ERROR("%s: state load is not supported for hybrid recurrent/attention models (qwen35) yet\n", __func__);
+            return false;
+        }
         uint32_t v_trans;
         uint32_t n_layer;
         read_to(&v_trans, sizeof(v_trans));
