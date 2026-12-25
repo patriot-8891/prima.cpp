@@ -552,7 +552,8 @@ int main(int argc, char ** argv) {
         embd_inp.push_back(decoder_start_token_id);
     }
 
-    char * stop_signal = nullptr;
+    char * stop_signal = nullptr;                 // written only by signal_thread
+    std::atomic<bool> stop_received(false);       // read by the main loop
     std::atomic<bool> main_loop_done(false);
     std::thread signal_thread;
 
@@ -564,6 +565,7 @@ int main(int argc, char ** argv) {
             while (!main_loop_done.load()) {
                 llama_free_sockets(ctx, &stop_signal);
                 if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+                    stop_received.store(true);
                     return;
                 }
             }
@@ -687,7 +689,7 @@ int main(int argc, char ** argv) {
                 }
             } else {
                 llama_decode(ctx, llama_batch_get_one(embd.data(), 0, 0, 0));
-                if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+                if (stop_received.load()) {
                     break;
                 }
             }

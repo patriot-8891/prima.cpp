@@ -3597,9 +3597,10 @@ int main(int argc, char ** argv) {
         LOG_INF("%s: worker rank %u of %u, entering the decode loop\n",
                 __func__, params.rank, params.n_world);
 
-        char * stop_signal = nullptr;
+        char * stop_signal = nullptr;                 // written only by signal_thread
         int decode_failures = 0;
         std::atomic<bool> worker_done(false);
+        std::atomic<bool> stop_received(false);       // read by the decode loop
         // Keep polling for the master's STOP signal until it arrives or the
         // decode loop below finishes (dead-master case, bounded by 5 s poll
         // granularity so join() never hangs).
@@ -3607,6 +3608,7 @@ int main(int argc, char ** argv) {
             while (!worker_done.load()) {
                 llama_free_sockets(ctx_server.ctx, &stop_signal);
                 if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+                    stop_received.store(true);
                     return;
                 }
             }
@@ -3629,7 +3631,7 @@ int main(int argc, char ** argv) {
             } else {
                 decode_failures = 0;
             }
-            if (stop_signal != nullptr && std::strcmp(stop_signal, "STOP") == 0) {
+            if (stop_received.load()) {
                 break;
             }
         }

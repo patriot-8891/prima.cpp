@@ -34,9 +34,16 @@ sleep 2
 timeout 60 "$BIN/llama-cli" -m "$MODEL" -c 64 -n 4 --temp 0 -p 'Hi' --world 2 --rank 0 \
     --master 127.0.0.1 --next 127.0.0.1 -lw '1,1' </dev/null > "${LOGW}.0" 2>&1
 mrc=$?
-sleep 1
+# STOP delivery has up to a 5 s poll granularity on the worker side
 worker_alive=no
-kill -0 "$worker" 2>/dev/null && worker_alive=yes
+for i in 1 2 3 4 5 6 7 8; do
+    sleep 1
+    if ! kill -0 "$worker" 2>/dev/null; then
+        worker_alive=exited
+        break
+    fi
+done
+[ "$worker_alive" = exited ] || worker_alive=yes
 kill "$worker" 2>/dev/null; wait "$worker" 2>/dev/null
 if [ "$mrc" -ne 0 ]; then
     echo "tiny world2: master exited $mrc (see ${LOGW}.0)"; tail -5 "${LOGW}.0"; rc=1

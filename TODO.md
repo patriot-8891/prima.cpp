@@ -21,14 +21,23 @@ context/conventions live in `AGENTS.md`; user-facing fork summary in
   Verified: `llama-server` SIGINT/SIGTERM → exit 0 (tiny + 0.5B Vulkan build);
   ASan CPU build clean apart from known leaks. `llama-cli` SIGINT was already
   fine (exit 130 by design).
-- [ ] **Workers do not receive STOP on a *normal* (non-signal) master
-  exit** — observed in llama-cli world-2/world-3 tests: master exited 0,
-  workers kept polling (only their own timeout/watchdog ended them);
-  the SIGINT path does deliver STOP (server test: worker exits within
-  seconds). Recommendation: send STOP from the master's normal shutdown
-  path (e.g. inside `llama_free_sockets` before tearing the sockets
-  down), and add a regression check: master exits normally → worker
-  exits without relying on an external timeout.
+- [x] **Workers do not receive STOP on a *normal* (non-signal) master
+  exit** — FIXED (2026-12-25). The master did send STOP from
+  `llama_free_sockets`, but with `zmq::send_flags::dontwait` immediately
+  after an asynchronous `connect()` — the send was silently dropped
+  (EAGAIN), nondeterministically. Now the sender socket sets
+  `ZMQ_SNDTIMEO = 5000` and STOP is sent blocking (both the master's
+  initial STOP and the worker's forwarding). Also fixed the data race on
+  `char * stop_signal` (written by the signal thread, read by the main
+  loop) in `examples/main/main.cpp` and `examples/server/server.cpp`:
+  the char* is now owned by the signal thread and the main loops read a
+  `std::atomic<bool> stop_received`. And the ZMQ objects
+  (`sock_context`/`send_socket`/`recv_socket`/`signal_socket`/
+  `master_socket`) leaked since `llama_init_sockets()` are now deleted
+  in `~llama_context` (last-rank aliasing of `master_socket` handled).
+  Regression check: `scripts/smoke/tiny.sh` world-2-local fails if the
+  worker does not self-exit within ~8 s after the master finished
+  (5 s poll granularity). Validated 3/3 runs.
 - [ ] **`llama-simple` is broken fork-wide** (pre-existing:
   `init_tokenizer` never called → GGML_ABORT). Fix or drop the binary.
 

@@ -47,6 +47,17 @@ struct llama_context {
         }
 
         ggml_backend_buffer_free(buf_output);
+
+        // distributed-mode ZMQ objects created by llama_init_sockets()
+        // (n_world > 1 only; master_socket aliases send_socket on the
+        // last rank, so it must not be deleted twice)
+        delete signal_socket;
+        delete recv_socket;
+        if (master_socket != nullptr && master_socket != send_socket) {
+            delete master_socket;
+        }
+        delete send_socket;
+        delete sock_context;
     }
 
     const struct llama_model  & model;

@@ -759,11 +759,15 @@ void llama_free_sockets(struct llama_context * ctx, char ** msg) {
     if (n_world == 1) return;
 
     zmq::socket_t signal_sender(*ctx->sock_context, zmq::socket_type::push);
+    signal_sender.set(zmq::sockopt::sndtimeo, 5000);
     std::string endp = "tcp://" + ctx->next_node_ip + ":" + std::to_string(map_rank_to_port(next_rank, ctx->signal_port));
     signal_sender.connect(endp);
 
     if (my_rank == 0) {
-        signal_sender.send(zmq::message_t("STOP", 4), zmq::send_flags::dontwait);
+        // connect() is asynchronous: a dontwait send right after it is
+        // silently dropped (EAGAIN) and the workers keep polling forever on
+        // a normal master exit. Block instead (bounded by sndtimeo above).
+        signal_sender.send(zmq::message_t("STOP", 4), zmq::send_flags::none);
     }
 
     // Wait for the STOP signal, but do not block forever: if the peer is
@@ -777,7 +781,7 @@ void llama_free_sockets(struct llama_context * ctx, char ** msg) {
         (void)ctx->signal_socket->recv(recv_msg, zmq::recv_flags::dontwait);
         std::string msg_str(static_cast<char*>(recv_msg.data()), recv_msg.size());
         if (msg_str == "STOP" && my_rank != 0) {
-            signal_sender.send(recv_msg, zmq::send_flags::dontwait);
+            signal_sender.send(recv_msg, zmq::send_flags::none);
         }
         if (msg == nullptr) {
             return;
