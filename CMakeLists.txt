@@ -161,6 +161,9 @@ if (GGML_TARGET_DEFINES)
 endif()
 get_target_property(GGML_LINK_LIBRARIES ggml LINK_LIBRARIES)
 
+# export whether libllama was built with distributed-inference (ZeroMQ)
+set(LLAMA_WITH_ZMQ ${ZMQ_FOUND})
+
 set_target_properties(llama PROPERTIES PUBLIC_HEADER
     "${CMAKE_CURRENT_SOURCE_DIR}/include/llama.h")
 install(TARGETS llama LIBRARY PUBLIC_HEADER)
@@ -193,6 +196,12 @@ install(
         WORLD_READ
         WORLD_EXECUTE
     DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# pkg-config private libs: ZeroMQ (distributed inference), threads
+set(LLAMA_ZMQ_LDFLAGS "")
+if (ZMQ_FOUND)
+    set(LLAMA_ZMQ_LDFLAGS "-lzmq")
+endif()
 
 configure_file(cmake/llama.pc.in
         "${CMAKE_CURRENT_BINARY_DIR}/llama.pc"
