@@ -2122,21 +2122,35 @@ struct server_context {
                         if (slot.cmpl_type == SERVER_TASK_CMPL_TYPE_INFILL) {
                             const bool add_bos = llama_add_bos_token(model);
                             bool suff_rm_leading_spc = true;
-                            if (params.input_suffix.find_first_of(' ') == 0 && params.input_suffix.size() > 1) {
-                                params.input_suffix.erase(0, 1);
+                            std::string input_suffix = slot.params.input_suffix;
+                            if (input_suffix.find_first_of(' ') == 0 && input_suffix.size() > 1) {
+                                input_suffix.erase(0, 1);
                                 suff_rm_leading_spc = false;
                             }
 
                             auto prefix_tokens = tokenize(slot.params.input_prefix, false);
-                            auto suffix_tokens = tokenize(slot.params.input_suffix, false);
+                            auto suffix_tokens = tokenize(input_suffix, false);
 
-                            const int space_token = 29871; // TODO: this should not be hardcoded
+                            const llama_token prefix_token = llama_token_prefix(model);
+                            const llama_token suffix_token = llama_token_suffix(model);
+                            // FIM tokens may be absent (LLAMA_TOKEN_NULL); do not
+                            // insert -1 into the prompt (mirrors middle_token below)
+                            if (prefix_token >= 0) {
+                                prefix_tokens.insert(prefix_tokens.begin(), prefix_token);
+                            }
+                            if (suffix_token >= 0) {
+                                suffix_tokens.insert(suffix_tokens.begin(), suffix_token);
+                            }
+
+                            // the " SP" token id differs between vocabs (29871 is
+                            // Llama SPM-only); derive it from the vocabulary
+                            const int space_token = [&]() {
+                                const std::vector<llama_token> sp = tokenize(" ", false, false);
+                                return sp.empty() ? -1 : sp[0];
+                            }();
                             if (suff_rm_leading_spc && !suffix_tokens.empty() && suffix_tokens[0] == space_token) {
                                 suffix_tokens.erase(suffix_tokens.begin());
                             }
-
-                            prefix_tokens.insert(prefix_tokens.begin(), llama_token_prefix(model));
-                            suffix_tokens.insert(suffix_tokens.begin(), llama_token_suffix(model));
 
                             auto embd_inp = params.spm_infill ? suffix_tokens : prefix_tokens;
                             auto embd_end = params.spm_infill ? prefix_tokens : suffix_tokens;
