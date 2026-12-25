@@ -7,17 +7,20 @@ context/conventions live in `AGENTS.md`; user-facing fork summary in
 
 ## Known defects (FIXME)
 
-- [ ] **`llama-server`/`llama-cli` segfault (exit 139) on SIGTERM/SIGINT
-  shutdown** — pre-existing, fork-wide (all models/archs, world-1 too,
-  even with zero requests served); requests themselves complete fine,
-  the crash is in teardown. New evidence (2026-12-24, cross-machine):
-  reproduced on srv1 with the **CPU-only portable build**, and on the
-  worker it happens **after** `worker rank 1 exiting` — so it is not
-  Vulkan- or host-specific. Suspects: destruction order of the ZMQ
-  objects (`sock_context` vs sockets), the signal thread still polling
-  after the main loop exits, `llama_free_sockets` teardown.
-  Next step: GDB backtrace during teardown (`gdb --args ./llama-cli ...`,
-  SIGINT, `continue`, `bt`).
+- [x] **`llama-server` segfault/abort on SIGTERM/SIGINT shutdown (world-1,
+  all models)** — FIXED (2026-12-25, two bugs, both in the teardown path):
+  1. `~server_context` called `common_speculative_free(slot.spec)` without a
+     null check (`slot.spec` stays `nullptr` without `--model-draft`) —
+     segfault (exit 139). Fixed in `common/speculative.cpp` (early return)
+     and `examples/server/server.cpp:688`.
+  2. `server_slot::batch_spec` was an uninitialized POD; it is only
+     `llama_batch_init`-ed when a draft model is present, but freed
+     unconditionally in `~server_context` → glibc "free(): invalid pointer"
+     (exit 134) whenever the heap was warm. Fixed with `= {}` zero-init
+     (`examples/server/server.cpp:150`).
+  Verified: `llama-server` SIGINT/SIGTERM → exit 0 (tiny + 0.5B Vulkan build);
+  ASan CPU build clean apart from known leaks. `llama-cli` SIGINT was already
+  fine (exit 130 by design).
 - [ ] **Workers do not receive STOP on a *normal* (non-signal) master
   exit** — observed in llama-cli world-2/world-3 tests: master exited 0,
   workers kept polling (only their own timeout/watchdog ended them);

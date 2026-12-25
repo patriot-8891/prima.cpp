@@ -147,7 +147,8 @@ struct server_slot {
     int id;
     int id_task = -1;
 
-    llama_batch batch_spec;
+    llama_batch batch_spec = {}; // zero-initialized: freed unconditionally in the
+                                 // destructor even without a draft model
 
     llama_context * ctx_dft = nullptr;
 
@@ -685,7 +686,9 @@ struct server_context {
             llama_free(slot.ctx_dft);
             slot.ctx_dft = nullptr;
 
-            common_speculative_free(slot.spec);
+            if (slot.spec != nullptr) {
+                common_speculative_free(slot.spec);
+            }
             slot.spec = nullptr;
 
             llama_batch_free(slot.batch_spec);
