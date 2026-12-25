@@ -270,6 +270,11 @@ MK_CFLAGS    = -std=c11   -fPIC
 MK_CXXFLAGS  = -std=c++11 -fPIC
 MK_NVCCFLAGS = -std=c++11
 
+# auto header dependencies (-MMD writes a .d file next to every .o; the
+# -include block at the bottom of this file picks them up), so edits to
+# headers rebuild exactly what depends on them
+DEPFLAGS     = -MMD -MP
+
 MK_CPPFLAGS += -isystem /usr/local/include
 MK_LDFLAGS  += -L/usr/local/lib -lzmq
 
@@ -1011,8 +1016,8 @@ include scripts/get-flags.mk
 
 # combine build flags with cmdline overrides
 override CPPFLAGS  := $(MK_CPPFLAGS) $(CPPFLAGS)
-override CFLAGS    := $(CPPFLAGS) $(MK_CFLAGS) $(GF_CFLAGS) $(CFLAGS)
-BASE_CXXFLAGS      := $(MK_CXXFLAGS) $(CXXFLAGS)
+override CFLAGS    := $(CPPFLAGS) $(MK_CFLAGS) $(GF_CFLAGS) $(DEPFLAGS) $(CFLAGS)
+BASE_CXXFLAGS      := $(MK_CXXFLAGS) $(CXXFLAGS) $(DEPFLAGS)
 override CXXFLAGS  := $(BASE_CXXFLAGS) $(HOST_CXXFLAGS) $(GF_CXXFLAGS) $(CPPFLAGS)
 override NVCCFLAGS := $(MK_NVCCFLAGS) $(NVCCFLAGS)
 override LDFLAGS   := $(MK_LDFLAGS) $(LDFLAGS)
@@ -1443,6 +1448,7 @@ clean:
 	rm -rvf tests/*.o
 	rm -rvf examples/*.o
 	rm -rvf common/*.o
+	rm -rvf *.d tools/*.d
 	rm -rvf *.a
 	rm -rvf *.dll
 	rm -rvf *.so
@@ -1914,3 +1920,6 @@ ifneq (,$(wildcard embedding))
 	@echo "  Remove the 'embedding' binary to remove this warning."
 	@echo "#########"
 endif
+
+# auto-generated header dependencies (see DEPFLAGS above)
+-include $(wildcard *.d */*.d */*/*.d)
