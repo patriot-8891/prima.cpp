@@ -17659,10 +17659,6 @@ static void ggml_compute_forward_set_rows(
     const struct ggml_tensor * src1 = dst->src[1]; // row indices
     GGML_ASSERT(src1->type == GGML_TYPE_I32 || src1->type == GGML_TYPE_I64);
 
-    if (params->ith != 0) {
-        return;
-    }
-
     GGML_ASSERT(dst->type == GGML_TYPE_F32);
     GGML_ASSERT(src0->type == GGML_TYPE_F32);
 
@@ -17677,12 +17673,21 @@ static void ggml_compute_forward_set_rows(
 
     const bool idx64 = src1->type == GGML_TYPE_I64;
 
+    // rows per thread (like upstream)
+    const int64_t dr = (nr + params->nth - 1) / params->nth;
+    const int64_t i1_begin = params->ith * dr;
+    const int64_t i1_end   = MIN(i1_begin + dr, nr);
+
     for (int64_t i3 = 0; i3 < ne3; ++i3) {
         for (int64_t i2 = 0; i2 < ne2; ++i2) {
-            for (int64_t i1 = 0; i1 < nr; ++i1) {
+            for (int64_t i1 = i1_begin; i1 < i1_end; ++i1) {
+                // row index from src1: dim0 = row, dims 1/2 broadcast over i2/i3 (like upstream)
+                const int64_t i11 = i2 % src1->ne[1];
+                const int64_t i12 = i3 % src1->ne[2];
                 const int64_t row = idx64
-                    ? ((const int64_t *) src1->data)[i3*src1->ne[1]*src1->ne[2] + i2*src1->ne[1] + i1]
-                    : ((const int32_t *) src1->data)[i3*src1->ne[1]*src1->ne[2] + i2*src1->ne[1] + i1];
+                    ? ((const int64_t *) src1->data)[i1 + i11*src1->ne[0] + i12*src1->ne[0]*src1->ne[1]]
+                    : ((const int32_t *) src1->data)[i1 + i11*src1->ne[0] + i12*src1->ne[0]*src1->ne[1]];
+                GGML_ASSERT(row >= 0 && row < dst->ne[1]);
                 memcpy((char *) dst->data + i3*dst->nb[3] + i2*dst->nb[2] + row*rs,
                        (const char *) src0->data + i3*src0->nb[3] + i2*src0->nb[2] + i1*src0->nb[1],
                        nc * sizeof(float));
@@ -17712,10 +17717,6 @@ static void ggml_compute_forward_gated_delta_net(
     GGML_ASSERT(src_q->type == GGML_TYPE_F32);
     GGML_ASSERT(src_g->ne[0] == 1 || src_g->ne[0] == S_v);
 
-    if (params->ith != 0) {
-        return;
-    }
-
     const bool kda = src_g->ne[0] == S_v;
     const float scale = 1.0f / sqrtf((float) S_v);
 
@@ -17724,63 +17725,70 @@ static void ggml_compute_forward_gated_delta_net(
     float * attn_out_base  = (float *) dst->data;
     float * state_out_base = (float *) dst->data + S_v * H * n_tokens * n_seqs;
 
-    for (int64_t iv3 = 0; iv3 < n_seqs; ++iv3) {
-        for (int64_t iv1 = 0; iv1 < H; ++iv1) {
-            // heads of q/k may be fewer than of v (H_v % H_k == 0); broadcast by modulo
-            const int64_t iq1 = iv1 % src_q->ne[1];
-            const int64_t ik1 = iv1 % src_k->ne[1];
+    // parallelize over (seq, head) work items
+    const int64_t n_items = n_seqs * H;
+    const int64_t items_per_thread = (n_items + params->nth - 1) / params->nth;
+    const int64_t item_begin = params->ith * items_per_thread;
+    const int64_t item_end   = MIN(item_begin + items_per_thread, n_items);
 
-            // state layout [S_v, S_v, H, n_seqs], transposed inside the op: s_out[j*S_v + i] = S[i][j]
-            float * s_out = state_out_base + (iv3 * H + iv1) * S_v * S_v;
-            const float * s_in = (const float *) src_state->data
-                + iv3 * (src_state->nb[3] / sizeof(float))
-                + iv1 * S_v * S_v;
-            memcpy(s_out, s_in, S_v * S_v * sizeof(float));
+    for (int64_t item = item_begin; item < item_end; ++item) {
+        const int64_t iv3 = item / H;
+        const int64_t iv1 = item % H;
 
-            for (int64_t t = 0; t < n_tokens; ++t) {
-                const float * q_d = (const float *) ((const char *) src_q->data + iv3 * src_q->nb[3] + t * src_q->nb[2] + iq1 * src_q->nb[1]);
-                const float * k_d = (const float *) ((const char *) src_k->data + iv3 * src_k->nb[3] + t * src_k->nb[2] + ik1 * src_k->nb[1]);
-                const float * v_d = (const float *) ((const char *) src_v->data + iv3 * src_v->nb[3] + t * src_v->nb[2] + iv1 * src_v->nb[1]);
-                const float * g_d = (const float *) ((const char *) src_g->data + iv3 * src_g->nb[3] + t * src_g->nb[2] + iv1 * src_g->nb[1]);
-                const float beta_val = *(const float *) ((const char *) src_beta->data + iv3 * src_beta->nb[3] + t * src_beta->nb[2] + iv1 * src_beta->nb[1]);
+        // heads of q/k may be fewer than of v (H_v % H_k == 0); broadcast by modulo
+        const int64_t iq1 = iv1 % src_q->ne[1];
+        const int64_t ik1 = iv1 % src_k->ne[1];
 
-                // decay the state: S[i][j] *= exp(g[i])
-                if (kda) {
-                    for (int64_t i = 0; i < S_v; ++i) {
-                        const float decay = expf(g_d[i]);
-                        for (int64_t j = 0; j < S_v; ++j) {
-                            s_out[j * S_v + i] *= decay;
-                        }
-                    }
-                } else {
-                    const float decay = expf(g_d[0]);
-                    for (int64_t i = 0; i < S_v * S_v; ++i) {
-                        s_out[i] *= decay;
-                    }
-                }
+        // state layout [S_v, S_v, H, n_seqs], transposed inside the op: s_out[j*S_v + i] = S[i][j]
+        float * s_out = state_out_base + (iv3 * H + iv1) * S_v * S_v;
+        const float * s_in = (const float *) src_state->data
+            + iv3 * (src_state->nb[3] / sizeof(float))
+            + iv1 * S_v * S_v;
+        memcpy(s_out, s_in, S_v * S_v * sizeof(float));
 
-                // delta rule: delta[j] = (v[j] - sum_i S[i][j] * k[i]) * beta
-                for (int64_t j = 0; j < S_v; ++j) {
-                    float sum = 0.0f;
-                    for (int64_t i = 0; i < S_v; ++i) {
-                        sum += s_out[j * S_v + i] * k_d[i];
-                    }
-                    const float delta_j = (v_d[j] - sum) * beta_val;
-                    // S[i][j] += k[i] * delta[j]
-                    for (int64_t i = 0; i < S_v; ++i) {
-                        s_out[j * S_v + i] += k_d[i] * delta_j;
+        for (int64_t t = 0; t < n_tokens; ++t) {
+            const float * q_d = (const float *) ((const char *) src_q->data + iv3 * src_q->nb[3] + t * src_q->nb[2] + iq1 * src_q->nb[1]);
+            const float * k_d = (const float *) ((const char *) src_k->data + iv3 * src_k->nb[3] + t * src_k->nb[2] + ik1 * src_k->nb[1]);
+            const float * v_d = (const float *) ((const char *) src_v->data + iv3 * src_v->nb[3] + t * src_v->nb[2] + iv1 * src_v->nb[1]);
+            const float * g_d = (const float *) ((const char *) src_g->data + iv3 * src_g->nb[3] + t * src_g->nb[2] + iv1 * src_g->nb[1]);
+            const float beta_val = *(const float *) ((const char *) src_beta->data + iv3 * src_beta->nb[3] + t * src_beta->nb[2] + iv1 * src_beta->nb[1]);
+
+            // decay the state: S[i][j] *= exp(g[i])
+            if (kda) {
+                for (int64_t i = 0; i < S_v; ++i) {
+                    const float decay = expf(g_d[i]);
+                    for (int64_t j = 0; j < S_v; ++j) {
+                        s_out[j * S_v + i] *= decay;
                     }
                 }
-
-                // attn_out[j] = scale * sum_i S[i][j] * q[i]
-                float * attn_data = attn_out_base + (iv3 * n_tokens * H + t * H + iv1) * S_v;
-                for (int64_t j = 0; j < S_v; ++j) {
-                    float sum = 0.0f;
-                    for (int64_t i = 0; i < S_v; ++i) {
-                        sum += s_out[j * S_v + i] * q_d[i];
-                    }
-                    attn_data[j] = sum * scale;
+            } else {
+                const float decay = expf(g_d[0]);
+                for (int64_t i = 0; i < S_v * S_v; ++i) {
+                    s_out[i] *= decay;
                 }
+            }
+
+            // delta rule: delta[j] = (v[j] - sum_i S[i][j] * k[i]) * beta
+            for (int64_t j = 0; j < S_v; ++j) {
+                float sum = 0.0f;
+                for (int64_t i = 0; i < S_v; ++i) {
+                    sum += s_out[j * S_v + i] * k_d[i];
+                }
+                const float delta_j = (v_d[j] - sum) * beta_val;
+                // S[i][j] += k[i] * delta[j]
+                for (int64_t i = 0; i < S_v; ++i) {
+                    s_out[j * S_v + i] += k_d[i] * delta_j;
+                }
+            }
+
+            // attn_out[j] = scale * sum_i S[i][j] * q[i]
+            float * attn_data = attn_out_base + (iv3 * n_tokens * H + t * H + iv1) * S_v;
+            for (int64_t j = 0; j < S_v; ++j) {
+                float sum = 0.0f;
+                for (int64_t i = 0; i < S_v; ++i) {
+                    sum += s_out[j * S_v + i] * q_d[i];
+                }
+                attn_data[j] = sum * scale;
             }
         }
     }
@@ -19941,6 +19949,7 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
         case GGML_OP_SSM_SCAN:
         case GGML_OP_FILL:
         case GGML_OP_SET_ROWS:
+        case GGML_OP_GATED_DELTA_NET:
             {
                 n_tasks = n_threads;
             } break;
@@ -19949,7 +19958,6 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
         case GGML_OP_GET_REL_POS:
         case GGML_OP_RWKV_WKV:
         case GGML_OP_GATED_LINEAR_ATTN:
-        case GGML_OP_GATED_DELTA_NET:
         case GGML_OP_MAP_UNARY:
         case GGML_OP_MAP_BINARY:
         case GGML_OP_MAP_CUSTOM1_F32:

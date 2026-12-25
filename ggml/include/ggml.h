@@ -1427,6 +1427,7 @@ extern "C" {
             struct ggml_tensor  * b); // row indices
 
     // set rows of a to rows of b, selected by row indices c (inverse of ggml_get_rows)
+    // (F32 only in this fork; no Vulkan kernel -> CPU backend)
     GGML_API struct ggml_tensor * ggml_set_rows(
             struct ggml_context * ctx,
             struct ggml_tensor  * a,  // destination
@@ -1586,6 +1587,7 @@ extern "C" {
 
     // multimodal rotary position embedding (mrope): sections of the head dim are rotated
     // using different position ids (t, h, w, e); mode must include GGML_ROPE_TYPE_MROPE
+    // (F32 only in this fork; no Vulkan kernel for MROPE/IMROPE -> CPU backend)
     GGML_API struct ggml_tensor * ggml_rope_multi(
             struct ggml_context * ctx,
             struct ggml_tensor  * a,
@@ -1829,6 +1831,7 @@ extern "C" {
             int                   max_period);
 
     // fill tensor a with constant c
+    // fill a with a constant value (F32 only in this fork; no Vulkan kernel -> CPU backend)
     GGML_API struct ggml_tensor * ggml_fill(
             struct ggml_context * ctx,
             struct ggml_tensor  * a,
