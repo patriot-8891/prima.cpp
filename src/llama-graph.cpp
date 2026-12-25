@@ -983,6 +983,9 @@ const llm_build_cb & cb,
     n_outputs_enc    (worst_case ? n_tokens : lctx.embd_enc.size() / hparams.n_embd),
     kv_head          (worst_case ? (kv_self.recurrent ? 0 : kv_self.size - n_tokens) : kv_self.head),
     n_ctx_orig       (cparams.n_ctx_orig_yarn),
+    kv_recur         (lctx.kv_recur.recurrent ? lctx.kv_recur : lctx.kv_self),
+    n_kv_recr        (worst_case ? lctx.kv_recur.size : lctx.kv_recur.n),
+    kv_head_recr     (worst_case ? 0 : lctx.kv_recur.head),
     flash_attn       (cparams.flash_attn),
     pooling_type     (cparams.pooling_type),
     rope_type        (hparams.rope_type),
@@ -1244,14 +1247,17 @@ struct ggml_tensor * llm_build_context::build_inp_cls() {
 }
 
 struct ggml_tensor * llm_build_context::build_inp_s_copy() {
-    lctx.inp_s_copy = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_kv);
+    // hybrid models: the copy indices address the recurrent-state cache
+    const int32_t n = kv_self.hybrid ? n_kv_recr : n_kv;
+    lctx.inp_s_copy = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n);
     cb(lctx.inp_s_copy, "inp_s_copy", -1);
     ggml_set_input(lctx.inp_s_copy);
     return lctx.inp_s_copy;
 }
 
 struct ggml_tensor * llm_build_context::build_inp_s_mask() {
-    lctx.inp_s_mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, n_kv);
+    const int32_t n = kv_self.hybrid ? n_kv_recr : n_kv;
+    lctx.inp_s_mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, n);
     cb(lctx.inp_s_mask, "inp_s_mask", -1);
     ggml_set_input(lctx.inp_s_mask);
     return lctx.inp_s_mask;

@@ -323,6 +323,64 @@ def gen_gemma3(out, embd_f16=False):
     write_model(out, 'gemma3', h, t, embd_f16, extra_kv)
 
 
+def gen_qwen35(out, embd_f16=False):
+    # Hybrid gated delta net (linear attention) + full attention.
+    # 4 layers, every 4th (layer 3) is full attention (interval pattern).
+    # GDN: S = 16 (head_k_dim = head_v_dim), K = 2 groups, V = 4 heads
+    #   key_dim = 32, value_dim = 64, conv_dim = 128, d_conv = 4
+    # attention: 8 heads / 2 kv heads, head_dim 16 (rope)
+    h = dict(n_layer=4, n_embd=64, n_head=8, n_head_kv=2, head_dim=16, n_ff=128,
+             d_state=16, n_group=2, dt_rank=4, d_conv=4, n_ff_gdn=128)
+    E, HKV, D = h['n_embd'], h['n_head_kv'], h['head_dim']
+    S, K, V, DC = h['d_state'], h['n_group'], h['dt_rank'], h['d_conv']
+    key_dim, value_dim = S * K, S * V
+    conv_dim = key_dim * 2 + value_dim
+    t = [('token_embd.weight', rnd((258, E))),
+         ('output_norm.weight', rnd((E,), 0.1)),
+         ('output.weight', rnd((258, E)))]
+    for i in range(h['n_layer']):
+        recr = (i + 1) % 4 != 0  # layer 3 is full attention
+        t += [
+            (f'blk.{i}.attn_norm.weight', rnd((E,), 0.1)),
+            (f'blk.{i}.post_attention_norm.weight', rnd((E,), 0.1)),
+        ]
+        if recr:
+            t += [
+                (f'blk.{i}.attn_qkv.weight', rnd((conv_dim, E))),
+                (f'blk.{i}.attn_gate.weight', rnd((value_dim, E))),
+                (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),  # ggml ne = {DC, conv_dim}
+                (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
+                (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),  # -exp(A_log), negative decay
+                (f'blk.{i}.ssm_beta.weight', rnd((V, E))),
+                (f'blk.{i}.ssm_alpha.weight', rnd((V, E))),
+                (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
+                (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
+            ]
+        else:
+            t += [
+                (f'blk.{i}.attn_q.weight', rnd((h['n_head'] * D * 2, E))),  # fused Q + gate
+                (f'blk.{i}.attn_k.weight', rnd((HKV * D, E))),
+                (f'blk.{i}.attn_v.weight', rnd((HKV * D, E))),
+                (f'blk.{i}.attn_output.weight', rnd((E, h['n_head'] * D))),
+                (f'blk.{i}.attn_q_norm.weight', rnd((D,), 0.1)),
+                (f'blk.{i}.attn_k_norm.weight', rnd((D,), 0.1)),
+            ]
+        t += [
+            (f'blk.{i}.ffn_gate.weight', rnd((h['n_ff'], E))),
+            (f'blk.{i}.ffn_down.weight', rnd((E, h['n_ff']))),
+            (f'blk.{i}.ffn_up.weight', rnd((h['n_ff'], E))),
+        ]
+    extra_kv = [
+        ('qwen35.ssm.conv_kernel', DC),
+        ('qwen35.ssm.inner_size', conv_dim),
+        ('qwen35.ssm.state_size', S),
+        ('qwen35.ssm.time_step_rank', V),
+        ('qwen35.ssm.group_count', K),
+        ('qwen35.attention.recurrent_layers', [1, 1, 1, 0]),
+    ]
+    write_model(out, 'qwen35', h, t, embd_f16, extra_kv)
+
+
 def main():
     arch, out = sys.argv[1], sys.argv[2]
     embd_f16 = '--f16-embd' in sys.argv[3:]
@@ -340,6 +398,8 @@ def main():
         gen_rwkv6qwen2(out, embd_f16)
     elif arch == 'gemma3':
         gen_gemma3(out, embd_f16)
+    elif arch == 'qwen35':
+        gen_qwen35(out, embd_f16)
     else:
         raise SystemExit(f'unsupported arch: {arch}')
 

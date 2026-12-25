@@ -18,7 +18,7 @@ cleanup() {
 }
 cleanup
 
-for t in newops world1 world2-local server; do
+for t in newops world1 world2-local tiny qwen35 server; do
     echo "=== $t ==="
     "./scripts/smoke/$t.sh" || rc=1
     cleanup

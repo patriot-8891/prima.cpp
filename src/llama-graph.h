@@ -248,6 +248,12 @@ struct llm_build_context {
     const int32_t kv_head;  // index of where we store new KV data in the cache
     const int32_t n_ctx_orig;
 
+    // hybrid recurrent/attention models (qwen35): head/cell index and count of
+    // the recurrent-state cache (kv_recur); equals kv_self for other models
+    const llama_kv_cache & kv_recur;
+    const int32_t n_kv_recr;
+    const int32_t kv_head_recr;
+
     const bool flash_attn;
 
     const enum llama_pooling_type pooling_type;
@@ -433,6 +439,8 @@ struct llm_build_context {
         // RWKV6-Qwen2: windowed variant modeled on build_rwkv6(), with RMS norms,
     // a single token shift, a gated-linear-attention time-mix and a swiglu FFN.
     std::vector<ggml_cgraph *> build_rwkv6qwen2();
+
+    std::vector<ggml_cgraph *> build_qwen35();
 
     // ref: https://github.com/facebookresearch/chameleon
     // based on the original build_llama() function, changes:

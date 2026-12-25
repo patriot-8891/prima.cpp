@@ -810,7 +810,7 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
 
     llm.init();
 
-    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3) && "this model is currently not supported.\n");
+    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3 || model.arch == LLM_ARCH_QWEN35) && "this model is currently not supported.\n");
 
     switch (model.arch) {
         case LLM_ARCH_LLAMA:
@@ -1009,6 +1009,10 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
             {
                 result = llm.build_rwkv6qwen2();
             } break;
+        case LLM_ARCH_QWEN35:
+            {
+                result = llm.build_qwen35();
+            } break;
         case LLM_ARCH_CHAMELEON:
             {
                 result.push_back(llm.build_chameleon());
@@ -1136,13 +1140,16 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
         ggml_backend_tensor_set(lctx.backend_embd, batch.backend_embd, 0, size_);
     }
 
-    if (batch.pos && lctx.inp_pos) {
+    // NOTE: workers may own subgraphs that do not use some of the shared
+    // input tensors (e.g. a window of only gated delta net layers has no
+    // positions); such tensors stay unallocated (NULL buffer), skip them
+    if (batch.pos && lctx.inp_pos && lctx.inp_pos->buffer) {
         const int64_t n_tokens = batch.n_tokens;
 
         ggml_backend_tensor_set(lctx.inp_pos, batch.pos, 0, n_tokens*ggml_element_size(lctx.inp_pos));
     }
 
-    if (lctx.inp_out_ids && (hparams.causal_attn || cparams.pooling_type == LLAMA_POOLING_TYPE_NONE)) {
+    if (lctx.inp_out_ids && lctx.inp_out_ids->buffer && (hparams.causal_attn || cparams.pooling_type == LLAMA_POOLING_TYPE_NONE)) {
         GGML_ASSERT(lctx.inp_out_ids && "every model that can must skip unused outputs");
         const int64_t n_tokens = batch.n_tokens;
 
@@ -1411,7 +1418,7 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
         llama_kv_cache & kv_recr = kv_self.hybrid ? lctx.kv_recur : lctx.kv_self;
         const int64_t n_kv = kv_recr.n;
 
-        if (lctx.inp_s_mask) {
+        if (lctx.inp_s_mask && lctx.inp_s_mask->buffer) {
             GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_s_mask->buffer));
             float * data = (float *) lctx.inp_s_mask->data;
 
@@ -1429,7 +1436,7 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
             }
         }
 
-        if (lctx.inp_s_copy) {
+        if (lctx.inp_s_copy && lctx.inp_s_copy->buffer) {
             GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_s_copy->buffer));
             int32_t * data = (int32_t *) lctx.inp_s_copy->data;
 
@@ -1960,8 +1967,12 @@ int llama_decode_internal(
         llama_send_meta(*lctx.send_socket, &meta, server_mode);
     } 
     
+    // hybrid models also need equal-length sequences (the recurrent-state
+    // cache is addressed per sequence)
+    const bool recurrent_batch = kv_self.recurrent || kv_self.hybrid;
+
     lctx.sbatch.from_batch(batch_all, n_embd,
-        /* simple_split */ !kv_self.recurrent,
+        /* simple_split */ !recurrent_batch,
         /* logits_all   */ n_outputs == n_tokens_all);
 
     // reserve output buffer
@@ -1972,7 +1983,7 @@ int llama_decode_internal(
 
     while (lctx.sbatch.n_tokens > 0) { // handle multiple batches
         llama_ubatch ubatch;
-        if (kv_self.recurrent) {
+        if (recurrent_batch) {
             if (embd_pooled) {
                 // Pooled embeddings cannot be split across ubatches (yet)
                 ubatch = lctx.sbatch.split_seq(n_ubatch);
