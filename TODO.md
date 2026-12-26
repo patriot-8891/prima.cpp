@@ -16,10 +16,25 @@ porting checklist. Short version:
   Q4_K_M world1 == reference ("The capital of France is Paris."), world2-local
   (9,9 / 1,17 / 17,1), Vulkan world1/world2 (rank0 GPU + rank1 CPU),
   auto-scheduler (no `-lw`), world2-cross OK.
-- [ ] **qwen35 / qwen35moe** (P0) — needs new ggml ops: `softplus`, `fill`,
-  `set_rows`, `gated_delta_net_ext`, MROPE (`ggml_rope_multi`). Scalar-first
-  CPU impls (PORTABLE=1 / srv1 SSE4.2). Recurrent-state handling per
-  rwkv6qwen2 pattern; extend profiler/auto-scheduler.
+- [x] **qwen35** — DONE (2026-12-26, branch `qwen35`): ggml ops
+  (`softplus`, `fill`, `set_rows`, `ggml_rope_multi`, `gated_delta_net_ext`,
+  scalar CPU, PORTABLE-safe), `qwen35` pre-tokenizer + `\p{M}` support, hybrid
+  dual KV cache (`kv_self`+`kv_recur`), state save/load (incl. multi-seq),
+  real `Qwen3.5-0.8B` Q4_0 validated: world1 CPU == upstream reference
+  (5/5 greedy prompts, tokenizer 7/7), Vulkan world1 == CPU, world2-local
+  12,12/16,8/23,1/14,10/20,4 + world3/world4 synthetic == world1, chunked
+  prefill, auto-scheduler, profiler (Q4_0 bucket fix). Remaining tail:
+  world2-cross for the real model (synthetic cross passes), MTP/nextn and
+  mrope-sections graphs (P2), vectorized GDN.
+- [ ] **qwen35moe** (P0) — same ops as qwen35 (all present) + MoE FFN; reuse
+  the hybrid loader/graph; ~800 LOC upstream reference.
+- [ ] **state-hybrid flake (qwen35)** — one occurrence in `all.sh`
+  (2026-12-26, /tmp/smoke-final2.log): `llama_state_seq_set_data` threw
+  `vector::_M_default_append` inside the ctx2 seq-state restore
+  (`tests/test-state-hybrid` line 94, `read != size`). Not reproducible in
+  8 subsequent standalone/sequence runs and a full `SRV1_SSH all.sh` re-run.
+  If it reappears: instrument the `llama_data_read` bounds in
+  `read_kv_cache_recur` (cell_count / n_layer / row header fields).
 - [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
   design decision (see docs/model-support.md) before starting.
 - [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek
