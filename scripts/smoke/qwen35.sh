@@ -27,7 +27,6 @@ cleanup() {
 cleanup
 
 prompt='Hello'
-expect=''
 
 echo "=== qwen35 world1 (CPU) ==="
 "$BIN/llama-cli" -m "$MODEL" -c 256 -n 16 --temp 0 -ngl 0 -p "$prompt" --world 1 \
@@ -35,6 +34,31 @@ echo "=== qwen35 world1 (CPU) ==="
 grep -a -m1 '^Hello' "$LOG1" > "$LOG1.out" || { echo "qwen35 world1 CPU: no output (see $LOG1)"; exit 1; }
 expect=$(cat "$LOG1.out")
 echo "qwen35 world1 CPU: OK ($expect)"
+
+# fixture variants exercise the loader's alternative branches; the fused one
+# stores the same weights (separate rnd() calls concatenated) so its world1
+# tokens must match the base fixture
+variant_run() { # <gen-arch> <fixture-name> <mode: match|run>
+    local vfixture="scripts/smoke/fixtures/$2.gguf"
+    local vlog="$LOG1.$2"
+    python3 scripts/gen_synthetic_gguf.py "$1" "$vfixture" || return 1
+    "$BIN/llama-cli" -m "$vfixture" -c 256 -n 16 --temp 0 -ngl 0 -p "$prompt" --world 1 \
+        </dev/null > "$vlog" 2>&1 || { echo "qwen35 $2 world1: FAIL (see $vlog)"; tail -20 "$vlog"; return 1; }
+    grep -a -m1 '^Hello' "$vlog" > "$vlog.out" || { echo "qwen35 $2 world1: no output (see $vlog)"; return 1; }
+    if [ "$3" == "match" ]; then
+        if [ "$(cat "$vlog.out")" != "$expect" ]; then
+            echo "qwen35 $2: OUTPUT MISMATCH: expected [$expect], got [$(cat "$vlog.out")]"; return 1
+        fi
+        echo "qwen35 $2: OK (tokens match base)"
+    else
+        echo "qwen35 $2: OK"
+    fi
+}
+
+variant_run qwen35-fused   test-qwen35-fused   match   || rc=1
+variant_run qwen35-interval test-qwen35-interval run    || rc=1
+variant_run qwen35-tied    test-qwen35-tied    run     || rc=1
+
 
 echo "=== qwen35 world2-local (-lw 2,2, GPU) ==="
 "$BIN/llama-cli" -m "$MODEL" -c 256 --world 2 --rank 1 \

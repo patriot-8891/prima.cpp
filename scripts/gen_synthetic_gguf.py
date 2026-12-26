@@ -323,39 +323,61 @@ def gen_gemma3(out, embd_f16=False):
     write_model(out, 'gemma3', h, t, embd_f16, extra_kv)
 
 
-def gen_qwen35(out, embd_f16=False):
+def gen_qwen35(out, embd_f16=False, variant='base'):
     # Hybrid gated delta net (linear attention) + full attention.
     # 4 layers, every 4th (layer 3) is full attention (interval pattern).
     # GDN: S = 16 (head_k_dim = head_v_dim), K = 2 groups, V = 4 heads
     #   key_dim = 32, value_dim = 64, conv_dim = 128, d_conv = 4
     # attention: 8 heads / 2 kv heads, head_dim 16 (rope)
-    h = dict(n_layer=4, n_embd=64, n_head=8, n_head_kv=2, head_dim=16, n_ff=128,
+    # variants (same seed/weights where the layout allows comparison):
+    #   base     - separate qkv/gate + beta/alpha, recurrent_layers array
+    #   fused    - fused attn_qkv_gate + ssm_beta_alpha (world1 tokens == base)
+    #   interval - 8 layers, no recurrent_layers key, full_attention_interval=4
+    #   tied     - no output.weight (output duplicated from token_embd)
+    n_layer = 8 if variant == 'interval' else 4
+    h = dict(n_layer=n_layer, n_embd=64, n_head=8, n_head_kv=2, head_dim=16, n_ff=128,
              d_state=16, n_group=2, dt_rank=4, d_conv=4, n_ff_gdn=128)
     E, HKV, D = h['n_embd'], h['n_head_kv'], h['head_dim']
     S, K, V, DC = h['d_state'], h['n_group'], h['dt_rank'], h['d_conv']
     key_dim, value_dim = S * K, S * V
     conv_dim = key_dim * 2 + value_dim
     t = [('token_embd.weight', rnd((258, E))),
-         ('output_norm.weight', rnd((E,), 0.1)),
-         ('output.weight', rnd((258, E)))]
+         ('output_norm.weight', rnd((E,), 0.1))]
+    if variant != 'tied':
+        t.append(('output.weight', rnd((258, E))))
     for i in range(h['n_layer']):
-        recr = (i + 1) % 4 != 0  # layer 3 is full attention
+        recr = (i + 1) % 4 != 0  # layers 3 (and 7) are full attention
         t += [
             (f'blk.{i}.attn_norm.weight', rnd((E,), 0.1)),
             (f'blk.{i}.post_attention_norm.weight', rnd((E,), 0.1)),
         ]
         if recr:
-            t += [
-                (f'blk.{i}.attn_qkv.weight', rnd((conv_dim, E))),
-                (f'blk.{i}.attn_gate.weight', rnd((value_dim, E))),
-                (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),  # ggml ne = {DC, conv_dim}
-                (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
-                (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),  # -exp(A_log), negative decay
-                (f'blk.{i}.ssm_beta.weight', rnd((V, E))),
-                (f'blk.{i}.ssm_alpha.weight', rnd((V, E))),
-                (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
-                (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
-            ]
+            qkv   = rnd((conv_dim, E))
+            gate  = rnd((value_dim, E))
+            beta  = rnd((V, E))
+            alpha = rnd((V, E))
+            if variant == 'fused':
+                t += [
+                    (f'blk.{i}.attn_qkv_gate.weight', np.concatenate([qkv, gate], axis=0)),
+                    (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),  # ggml ne = {DC, conv_dim}
+                    (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
+                    (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),  # -exp(A_log), negative decay
+                    (f'blk.{i}.ssm_beta_alpha.weight', np.concatenate([beta, alpha], axis=0)),
+                    (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
+                    (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
+                ]
+            else:
+                t += [
+                    (f'blk.{i}.attn_qkv.weight', qkv),
+                    (f'blk.{i}.attn_gate.weight', gate),
+                    (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),  # ggml ne = {DC, conv_dim}
+                    (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
+                    (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),  # -exp(A_log), negative decay
+                    (f'blk.{i}.ssm_beta.weight', beta),
+                    (f'blk.{i}.ssm_alpha.weight', alpha),
+                    (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
+                    (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
+                ]
         else:
             t += [
                 (f'blk.{i}.attn_q.weight', rnd((h['n_head'] * D * 2, E))),  # fused Q + gate
@@ -376,8 +398,12 @@ def gen_qwen35(out, embd_f16=False):
         ('qwen35.ssm.state_size', S),
         ('qwen35.ssm.time_step_rank', V),
         ('qwen35.ssm.group_count', K),
-        ('qwen35.attention.recurrent_layers', [1, 1, 1, 0]),
     ]
+    if variant == 'interval':
+        extra_kv.append(('qwen35.full_attention_interval', 4))
+    else:
+        extra_kv.append(('qwen35.attention.recurrent_layers',
+                         [1 if (i + 1) % 4 != 0 else 0 for i in range(n_layer)]))
     write_model(out, 'qwen35', h, t, embd_f16, extra_kv)
 
 
@@ -400,6 +426,9 @@ def main():
         gen_gemma3(out, embd_f16)
     elif arch == 'qwen35':
         gen_qwen35(out, embd_f16)
+    elif arch.startswith('qwen35-'):
+        # fixture variants: qwen35-fused / qwen35-interval / qwen35-tied
+        gen_qwen35(out, embd_f16, arch[len('qwen35-'):])
     else:
         raise SystemExit(f'unsupported arch: {arch}')
 
