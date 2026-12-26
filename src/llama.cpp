@@ -502,6 +502,7 @@ int32_t llama_lora_adapter_set(
         return -1;
     }
     ctx->lora_adapters[adapter] = scale;
+    ++ctx->lora_version;
     return 0;
 }
 
@@ -511,6 +512,7 @@ int32_t llama_lora_adapter_remove(
     auto pos = ctx->lora_adapters.find(adapter);
     if (pos != ctx->lora_adapters.end()) {
         ctx->lora_adapters.erase(pos);
+        ++ctx->lora_version;
         return 0;
     }
     return -1;
@@ -518,6 +520,7 @@ int32_t llama_lora_adapter_remove(
 
 void llama_lora_adapter_clear(struct llama_context * ctx) {
     ctx->lora_adapters.clear();
+    ++ctx->lora_version;
 }
 
 void llama_lora_adapter_free(struct llama_lora_adapter * adapter) {
@@ -2787,6 +2790,7 @@ void llama_perf_context_print(const struct llama_context * ctx) {
     LLAMA_LOG_INFO("%s:        eval time = %10.2f ms / %5d runs   (%8.2f ms per token, %8.2f tokens per second)\n",
             __func__, data.t_eval_ms, data.n_eval, data.t_eval_ms / data.n_eval, 1e3 / data.t_eval_ms * data.n_eval);
     LLAMA_LOG_INFO("%s:       total time = %10.2f ms / %5d tokens\n", __func__, (t_end_ms - data.t_start_ms), (data.n_p_eval + data.n_eval));
+    LLAMA_LOG_INFO("%s:   graphs reused = %10" PRIu64 "\n", __func__, ctx->n_graphs_reused);
 }
 
 void llama_perf_context_reset(struct llama_context * ctx) {

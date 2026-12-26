@@ -111,23 +111,31 @@ porting checklist. Short version:
 
 ## Performance / numerics
 
-- [ ] **qwen35 decode is ~40% slower than upstream (24.5 vs 42.9 tok/s on the
-  real 0.8B Q4_0, llama-bench tg32, 2026-12-26)** — root cause measured with
-  temporary Timer instrumentation in llama_decode_internal: per decoded token
-  `llama_build_graph` takes ~24 ms and `ggml_backend_sched_alloc_graph` ~25 ms,
-  while the actual compute is only 8-14 ms. The fork rebuilds and re-plans all
-  three subgraphs on every decode step (the decode graph is ~1700 nodes for
-  qwen35); upstream caches reused graphs (its bench prints "graphs reused").
-  Not qwen35-kernel-specific: prefill is at parity (216 vs 242 pp512) and
-  qwen2.5-0.5b decode is 61 vs 65 t/s (fewer nodes -> smaller overhead).
-  Measured dead ends: SIMD-izing the GDN core (a64c800) moved tg by +0.2 t/s;
-  forcing kv_recur into host buffers did not help -ngl 99 (7.7 vs 9.3, noise)
-  and was reverted. The real fix is fork-wide **graph reuse** (cache
-  (subgraphs, sched, gallocr) keyed by the ubatch shape and re-bind inputs on
-  equal-shape decodes; upstream llama.cpp's llama-context graph-reuse is the
-  reference design) - a separate task touching every model, not qwen35.
-  Keep the hybrid-only micro wins that made it in (identity state view when
-  n_seqs==1 && cell.src==self: skips the get_rows+mask gather of ~2 MiB/layer).
+- [ ] **qwen35 decode perf vs upstream: 24.5 -> 25.2 tok/s after graph reuse
+  (real 0.8B Q4_0, llama-bench tg32); upstream is 42.9.** The earlier
+  "build/replan is ~50 ms/token" attribution was WRONG - per-token timers with
+  reuse enabled show build+alloc ~1 ms (and skipped entirely on hits; pp512
+  improved 216 -> 254 t/s from the reuse + the alloc that remains on prefill).
+  Measured attribution of the remaining ~39 ms/token of graph compute:
+    - lm_head (tied Q8_0, 1024x248320 = 254 MB/token): 10.3 ms in a
+      micro-benchmark - ~24.6 GB/s, i.e. memory-bound on this box;
+    - Q4_0 projections + FFN: ~10-12 ms (wqkv 6144x1024 = 0.127 ms x 24 layers,
+      FFN similar);
+    - gated_delta_net_ext: 0.033 ms x 18 = 0.6 ms; state cpy 0.011 x 36 = 0.4 ms
+      - NOT a bottleneck after the SIMD rewrite (a64c800);
+    - the rest (~15-18 ms) is per-node overhead in ggml_backend_sched_compute
+      across ~1700 nodes/subgraph pass (thread barriers per op).
+  What upstream does better: fewer nodes per layer (unified recurrent memory,
+  no per-layer state gather/copy round-trips) and a cached graph *plan*.
+  Ideas, in order of expected payoff:
+    1. reduce qwen35 node count: fold gdn_l2_norm (mul/sum_rows/add1/sqrt/div
+       = 5 nodes x2) and the z-gate chain into fewer ops, or into the GDN op
+       itself (upstream has ggml_l2_norm as a real op); skip the conv/ssm state
+       copy-in when the cell is its own source (identity view; tested neutral
+       on CPU earlier, revisit once node count is lower);
+    2. extend graph reuse to world>1 (subgraph/sched per rank);
+    3. upstream-parity q8_0/q4_0 kernels with repack (small win, the kernels
+       already have AVX2 paths).
 
 - [ ] **AVX2/AVX512 FMA + multi-threaded GLA** (`ggml_gated_linear_attn`).
   The fork's `ggml_compute_forward_gated_linear_attn_f32`

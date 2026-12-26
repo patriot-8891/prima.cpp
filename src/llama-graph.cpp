@@ -67,7 +67,9 @@ void llm_build_kv_store(
                     int32_t   n_tokens,
                     int32_t   kv_head,
          const llm_build_cb & cb,
-                    int       il) {
+                    int       il,
+         struct ggml_tensor * k_idxs,
+         struct ggml_tensor * v_idxs) {
     const int64_t    n_ctx          = cparams.n_ctx;
     const uint32_t   n_world        = cparams.n_world;
     const uint32_t   my_rank        = cparams.rank;
@@ -77,6 +79,48 @@ void llm_build_kv_store(
     const int64_t    n_embd_v_gqa   = hparams.n_embd_v_gqa(il);
 
     GGML_ASSERT(kv.size == n_ctx);
+
+    // dynamic KV store (graph reuse): the destination cells come from input
+    // index tensors instead of a compile-time kv_head offset, so the same
+    // graph can be replayed for the next token. enabled by the caller for
+    // F32/F16 caches only (set_rows in this fork supports those types).
+    if (k_idxs != nullptr && v_idxs != nullptr) {
+        GGML_ASSERT(kv.k_l[local_il]->type == GGML_TYPE_F32 || kv.k_l[local_il]->type == GGML_TYPE_F16);
+        GGML_ASSERT(kv.v_l[local_il]->type == GGML_TYPE_F32 || kv.v_l[local_il]->type == GGML_TYPE_F16);
+
+        // K: rows of a [n_embd_k_gqa, kv_size] view of the cache, indexed by cell
+        // (k_cur is [head, n_head_kv, n_tokens] - merge the head dims like upstream)
+        GGML_ASSERT(ggml_row_size(k_cur->type, k_cur->ne[0]) == k_cur->nb[1]);
+        struct ggml_tensor * k_cur2 = ggml_view_2d(ctx, k_cur, n_embd_k_gqa, n_tokens, k_cur->nb[2], 0);
+
+        struct ggml_tensor * k_cache = ggml_view_2d(ctx, kv.k_l[local_il], n_embd_k_gqa, kv.size,
+                ggml_row_size(kv.k_l[local_il]->type, n_embd_k_gqa), 0);
+        cb(k_cache, "k_cache_dyn", il);
+        ggml_build_forward_expand(graph, ggml_set_rows(ctx, k_cache, k_cur2, k_idxs));
+
+        if (v_cur->ne[0] != n_embd_v_gqa) {
+            GGML_ASSERT(v_cur->ne[0]*v_cur->ne[1] == n_embd_v_gqa);
+            v_cur = ggml_reshape_2d(ctx, v_cur, n_embd_v_gqa, n_tokens);
+        }
+        GGML_ASSERT(v_cur->ne[0] == n_embd_v_gqa && v_cur->ne[1] == n_tokens);
+
+        if (!cparams.flash_attn) {
+            // transposed V cache: memory [n_embd_v_gqa][n_ctx] - store every element
+            // through flat row indices (v_idxs[e*n_tokens + t] = e*n_ctx + cell(t)),
+            // ref upstream llama_kv_cache::cpy_v [TAG_V_CACHE_VARIABLE]
+            struct ggml_tensor * v_flat = ggml_reshape_2d(ctx, v_cur, 1, n_tokens * n_embd_v_gqa);
+            struct ggml_tensor * v_cache = ggml_reshape_2d(ctx, kv.v_l[local_il], 1, kv.size * n_embd_v_gqa);
+            cb(v_cache, "v_cache_dyn", il);
+            ggml_build_forward_expand(graph, ggml_set_rows(ctx, v_cache, v_flat, v_idxs));
+        } else {
+            struct ggml_tensor * v_cache = ggml_view_2d(ctx, kv.v_l[local_il], n_embd_v_gqa, kv.size,
+                    ggml_row_size(kv.v_l[local_il]->type, n_embd_v_gqa), 0);
+            cb(v_cache, "v_cache_dyn", il);
+            ggml_build_forward_expand(graph, ggml_set_rows(ctx, v_cache, v_cur, v_idxs));
+        }
+
+        return;
+    }
 
     struct ggml_tensor * k_cache_view = ggml_view_1d(ctx, kv.k_l[local_il], n_tokens*n_embd_k_gqa, ggml_row_size(kv.k_l[local_il]->type, n_embd_k_gqa)*kv_head);
     cb(k_cache_view, "k_cache_view", il);
@@ -574,7 +618,9 @@ struct ggml_tensor * llm_build_kv(
                     int32_t   n_kv,
                     float     kq_scale,
          const llm_build_cb & cb,
-                    int       il) {
+                    int       il,
+         struct ggml_tensor * k_idxs,
+         struct ggml_tensor * v_idxs) {
     const llama_hparams & hparams = lctx.model.hparams;
     const llama_cparams & cparams = lctx.cparams;
 
@@ -584,7 +630,7 @@ struct ggml_tensor * llm_build_kv(
     ggml_build_forward_expand(graph, k_cur);
     ggml_build_forward_expand(graph, v_cur);
 
-    llm_build_kv_store(ctx, hparams, cparams, kv, graph, k_cur, v_cur, n_tokens, kv_head, cb, il);
+    llm_build_kv_store(ctx, hparams, cparams, kv, graph, k_cur, v_cur, n_tokens, kv_head, cb, il, k_idxs, v_idxs);
 
     struct ggml_tensor * cur;
 
@@ -1003,6 +1049,10 @@ void llm_build_context::init() {
 
     ctx0 = ggml_init(params);
 
+    // any graph build (decode, defrag, k_shift, reserve, encode) overwrites the
+    // shared buf_compute_meta - previously cached decode graphs are dangling now
+    lctx.graph_reuse.valid = false;
+
     lctx.inp_tokens      = nullptr;
     lctx.inp_embd        = nullptr;
     lctx.backend_embd    = nullptr;
@@ -1016,6 +1066,8 @@ void llm_build_context::init() {
     lctx.inp_cls         = nullptr;
     lctx.inp_s_copy      = nullptr;
     lctx.inp_s_mask      = nullptr;
+    lctx.inp_k_idxs      = nullptr;
+    lctx.inp_v_idxs      = nullptr;
     lctx.inp_s_seq       = nullptr;
     lctx.inp_pos_bucket    = nullptr;
     lctx.inp_embd_enc      = nullptr;
@@ -1261,6 +1313,93 @@ struct ggml_tensor * llm_build_context::build_inp_s_mask() {
     cb(lctx.inp_s_mask, "inp_s_mask", -1);
     ggml_set_input(lctx.inp_s_mask);
     return lctx.inp_s_mask;
+}
+
+// dynamic KV store index inputs - see llm_build_kv_store (graph reuse)
+struct ggml_tensor * llm_build_context::build_inp_k_idxs() {
+    lctx.inp_k_idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_tokens);
+    cb(lctx.inp_k_idxs, "inp_k_idxs", -1);
+    ggml_set_input(lctx.inp_k_idxs);
+    return lctx.inp_k_idxs;
+}
+
+struct ggml_tensor * llm_build_context::build_inp_v_idxs() {
+    // transposed V: one index per written element; flash-attn (non-transposed): per token
+    const int64_t n = cparams.flash_attn ? n_tokens : (int64_t) n_tokens * dyn_v_gqa_max();
+    lctx.inp_v_idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n);
+    cb(lctx.inp_v_idxs, "inp_v_idxs", -1);
+    ggml_set_input(lctx.inp_v_idxs);
+    return lctx.inp_v_idxs;
+}
+
+// free-function form of llm_build_context::use_dyn_kv_store - also used by
+// llama_decode_internal to decide if a decode graph can be replayed
+bool llama_dyn_kv_store_supported(const llama_model & model, const llama_kv_cache & kv, int64_t * n_v_gqa_out) {
+    // opt-in per arch: only the hybrid qwen35 graph is validated for replay so far
+    if (model.arch != LLM_ARCH_QWEN35 && model.arch != LLM_ARCH_QWEN35MOE) {
+        return false;
+    }
+    if (kv.recurrent || kv.size == 0) {
+        return false;
+    }
+    if (kv.k_l.empty() || kv.v_l.empty()) {
+        return false;
+    }
+    for (size_t i = 0; i < kv.k_l.size(); ++i) {
+        if (kv.k_l[i] == nullptr) {
+            continue;
+        }
+        // set_rows in this fork supports F32/F16 destinations
+        if (kv.k_l[i]->type != GGML_TYPE_F32 && kv.k_l[i]->type != GGML_TYPE_F16) {
+            return false;
+        }
+        if (kv.v_l[i]->type != GGML_TYPE_F32 && kv.v_l[i]->type != GGML_TYPE_F16) {
+            return false;
+        }
+        // the CPU set_rows kernel must write the cache in place: skip when the
+        // cache lives on a device buffer (-ngl > 0 / offload_kqv)
+        if (kv.k_l[i]->buffer == nullptr || !ggml_backend_buffer_is_host(kv.k_l[i]->buffer)) {
+            return false;
+        }
+        if (kv.v_l[i]->buffer == nullptr || !ggml_backend_buffer_is_host(kv.v_l[i]->buffer)) {
+            return false;
+        }
+    }
+
+    // the v_idxs tensor is shared between layers -> require a uniform V width
+    // over the attention layers of the model
+    const llama_hparams & hparams = model.hparams;
+    int64_t nev = -1;
+    for (uint32_t il = 0; il < hparams.n_layer; ++il) {
+        if (hparams.is_recr(il)) {
+            continue;
+        }
+        const int64_t vg = hparams.n_embd_v_gqa(il);
+        if (nev < 0) {
+            nev = vg;
+        } else if (nev != vg) {
+            return false;
+        }
+    }
+    if (nev <= 0) {
+        return false;
+    }
+    if (n_v_gqa_out) {
+        *n_v_gqa_out = nev;
+    }
+    return true;
+}
+
+bool llm_build_context::use_dyn_kv_store() const {
+    return llama_dyn_kv_store_supported(model, kv_self);
+}
+
+int64_t llm_build_context::dyn_v_gqa_max() const {
+    int64_t nev = -1;
+    if (!llama_dyn_kv_store_supported(model, kv_self, &nev)) {
+        return -1;
+    }
+    return nev;
 }
 
 struct ggml_cgraph * llm_build_context::append_pooling(struct ggml_cgraph * gf) {

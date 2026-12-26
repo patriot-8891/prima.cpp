@@ -17659,7 +17659,9 @@ static void ggml_compute_forward_set_rows(
     const struct ggml_tensor * src1 = dst->src[1]; // row indices
     GGML_ASSERT(src1->type == GGML_TYPE_I32 || src1->type == GGML_TYPE_I64);
 
-    GGML_ASSERT(dst->type == GGML_TYPE_F32);
+    // the destination can be F32 or F16 (the default KV cache type); the source
+    // values are F32 (F16 rows are converted on write, like the cpy-to-cache path)
+    GGML_ASSERT(dst->type == GGML_TYPE_F32 || dst->type == GGML_TYPE_F16);
     GGML_ASSERT(src0->type == GGML_TYPE_F32);
 
     // src0 is [ne0, n_rows, ne2, ne3]; dst is a view of a (the destination) with the same layout
@@ -17669,7 +17671,7 @@ static void ggml_compute_forward_set_rows(
     const int64_t ne3 = src0->ne[3];
 
     const size_t rs = dst->nb[1]; // row size in bytes
-    GGML_ASSERT(src0->nb[1] == rs);
+    GGML_ASSERT(src0->nb[1] == (size_t) nc * sizeof(float));
 
     const bool idx64 = src1->type == GGML_TYPE_I64;
 
@@ -17688,9 +17690,13 @@ static void ggml_compute_forward_set_rows(
                     ? ((const int64_t *) src1->data)[i1 + i11*src1->ne[0] + i12*src1->ne[0]*src1->ne[1]]
                     : ((const int32_t *) src1->data)[i1 + i11*src1->ne[0] + i12*src1->ne[0]*src1->ne[1]];
                 GGML_ASSERT(row >= 0 && row < dst->ne[1]);
-                memcpy((char *) dst->data + i3*dst->nb[3] + i2*dst->nb[2] + row*rs,
-                       (const char *) src0->data + i3*src0->nb[3] + i2*src0->nb[2] + i1*src0->nb[1],
-                       nc * sizeof(float));
+                char * d = (char *) dst->data + i3*dst->nb[3] + i2*dst->nb[2] + row*rs;
+                const char * s = (const char *) src0->data + i3*src0->nb[3] + i2*src0->nb[2] + i1*src0->nb[1];
+                if (dst->type == GGML_TYPE_F32) {
+                    memcpy(d, s, nc * sizeof(float));
+                } else {
+                    ggml_fp32_to_fp16_row((const float *) s, (ggml_fp16_t *) d, nc);
+                }
             }
         }
     }

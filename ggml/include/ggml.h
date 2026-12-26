@@ -1427,7 +1427,8 @@ extern "C" {
             struct ggml_tensor  * b); // row indices
 
     // set rows of a to rows of b, selected by row indices c (inverse of ggml_get_rows)
-    // (F32 only in this fork; no Vulkan kernel -> CPU backend)
+    // (b is F32; a may be F32 or F16 - the F16 path is used to write the KV cache;
+    //  no Vulkan kernel -> CPU backend)
     GGML_API struct ggml_tensor * ggml_set_rows(
             struct ggml_context * ctx,
             struct ggml_tensor  * a,  // destination

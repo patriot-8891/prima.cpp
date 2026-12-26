@@ -1417,6 +1417,51 @@ static void llama_set_inputs(llama_context & lctx, const llama_ubatch & batch) {
         }
     }
 
+    // dynamic KV store indices (graph reuse) - see llm_build_kv_store / build_inp_k_idxs
+    if (lctx.inp_k_idxs && lctx.inp_k_idxs->buffer) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_k_idxs->buffer));
+        int32_t * data = (int32_t *) lctx.inp_k_idxs->data;
+        const int32_t head = kv_self.head;
+        const int32_t n_tok = batch.n_tokens;
+        for (int32_t i = 0; i < n_tok; ++i) {
+            data[i] = head + i;
+        }
+    }
+
+    if (lctx.inp_v_idxs && lctx.inp_v_idxs->buffer) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(lctx.inp_v_idxs->buffer));
+        int32_t * data = (int32_t *) lctx.inp_v_idxs->data;
+        const int32_t head = kv_self.head;
+        const int32_t kvs  = kv_self.size;
+        const int32_t n_tok = batch.n_tokens;
+        if (cparams.flash_attn) {
+            for (int32_t i = 0; i < n_tok; ++i) {
+                data[i] = head + i;
+            }
+        } else {
+            // the V cache is transposed: memory [n_embd_v_gqa][n_ctx]; flat row
+            // j = e + t*n_embd_v_gqa (v_cur is [n_embd_v_gqa, n_tokens])
+            int64_t nev = -1;
+            for (uint32_t il = 0; il < hparams.n_layer; ++il) {
+                if (hparams.is_recr(il)) {
+                    continue;
+                }
+                const int64_t vg = hparams.n_embd_v_gqa(il);
+                if (nev < 0) {
+                    nev = vg;
+                } else {
+                    GGML_ASSERT(nev == vg);
+                }
+            }
+            GGML_ASSERT(nev > 0);
+            for (int32_t t = 0; t < n_tok; ++t) {
+                for (int64_t e = 0; e < nev; ++e) {
+                    data[t*nev + e] = (int32_t) (e*kvs + head + t);
+                }
+            }
+        }
+    }
+
     if (kv_self.recurrent || kv_self.hybrid) {
         // hybrid models keep the recurrent states in the separate kv_recur cache
         llama_kv_cache & kv_recr = kv_self.hybrid ? lctx.kv_recur : lctx.kv_self;
@@ -1811,6 +1856,39 @@ static void manage_graph_tensors(struct ggml_cgraph * cgraph, int advice, bool f
 // return positive int on warning
 // return negative int on error
 //
+// hash of everything the decode graph topology depends on (see graph_reuse_state)
+static uint64_t llama_graph_reuse_key(const llama_context & lctx, const llama_ubatch & ubatch) {
+    auto mix = [](uint64_t h, uint64_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        return h;
+    };
+
+    const auto & cparams  = lctx.cparams;
+    const auto & hparams  = lctx.model.hparams;
+    const auto & kv_self  = lctx.kv_self;
+    const auto & kv_recur = lctx.kv_recur;
+
+    uint64_t h = 0xcbf29ce484222325ull;
+    h = mix(h, ubatch.n_tokens);
+    h = mix(h, ubatch.n_seqs);
+    h = mix(h, ubatch.n_seq_tokens);
+    h = mix(h, ubatch.equal_seqs);
+    h = mix(h, ubatch.embd != nullptr);
+    h = mix(h, ubatch.pos  != nullptr);
+    h = mix(h, lctx.n_outputs);
+    h = mix(h, kv_self.n);           // KQ_mask / kqv view widths
+    h = mix(h, kv_recur.head);       // baked GDN state-row offsets
+    h = mix(h, kv_recur.n);          // inp_s_copy / inp_s_mask widths
+    h = mix(h, cparams.flash_attn);
+    h = mix(h, cparams.embeddings);
+    h = mix(h, (uint64_t) (int64_t) lctx.cvec.layer_start);
+    h = mix(h, (uint64_t) (int64_t) lctx.cvec.layer_end);
+    h = mix(h, lctx.lora_version);
+    h = mix(h, hparams.n_layer);
+    h = mix(h, cparams.n_ctx);
+    return h;
+}
+
 int llama_decode_internal(
          llama_context & lctx,
            llama_batch   batch_all,
@@ -2046,12 +2124,48 @@ int llama_decode_internal(
             }
         }
 
-        for (size_t i = 0; i < lctx.sched.size(); i++) {
-            ggml_backend_sched_reset(lctx.sched[i]);
-            ggml_backend_sched_set_eval_callback(lctx.sched[i], lctx.cparams.cb_eval, lctx.cparams.cb_eval_user_data);
+        // graph reuse: replay the previous decode graph when its topology key
+        // matches and the KV store uses dynamic index inputs. measured on the
+        // real qwen35-0.8B: build_graph ~24 ms + sched_alloc ~25 ms per token
+        // vs ~10 ms of actual compute - this skips both on a hit.
+        const bool can_reuse = n_world == 1 && my_rank == 0 &&
+            llama_dyn_kv_store_supported(lctx.model, kv_self);
+
+        uint64_t reuse_key = 0;
+        if (can_reuse) {
+            reuse_key = llama_graph_reuse_key(lctx, ubatch);
         }
 
-        std::vector<ggml_cgraph *> gf = llama_build_graph(lctx, ubatch, false);
+        std::vector<ggml_cgraph *> gf;
+        bool gf_reused = false;
+
+        if (can_reuse && lctx.graph_reuse.valid && lctx.graph_reuse.key == reuse_key) {
+            gf = lctx.graph_reuse.gf;
+            gf_reused = true;
+            ++lctx.n_graphs_reused;
+        }
+
+        if (!gf_reused) {
+            for (size_t i = 0; i < lctx.sched.size(); i++) {
+                ggml_backend_sched_reset(lctx.sched[i]);
+                ggml_backend_sched_set_eval_callback(lctx.sched[i], lctx.cparams.cb_eval, lctx.cparams.cb_eval_user_data);
+            }
+
+            gf = llama_build_graph(lctx, ubatch, false);
+
+            GGML_ASSERT(lctx.sched.size() == gf.size());
+            for (size_t i = 0; i < (size_t)lctx.sched.size(); ++i) {
+                ggml_backend_sched_alloc_graph(lctx.sched[i], gf[i]);
+            }
+
+            if (can_reuse) {
+                lctx.graph_reuse.valid = true;
+                lctx.graph_reuse.key   = reuse_key;
+                lctx.graph_reuse.gf    = gf;
+            } else {
+                lctx.graph_reuse.valid = false;
+            }
+        }
 
         // the output is always the last tensor in the graph
         struct ggml_tensor * res        = nullptr;
@@ -2079,11 +2193,6 @@ int llama_decode_internal(
             GGML_ASSERT(embd != nullptr && "missing embeddings tensor");
         } else {
             embd = nullptr; // do not extract embeddings when not needed
-        }
-        
-        GGML_ASSERT(lctx.sched.size() == gf.size());
-        for (size_t i = 0; i < (size_t)lctx.sched.size(); ++i) {
-            ggml_backend_sched_alloc_graph(lctx.sched[i], gf[i]);
         }
 
         ggml_cgraph  * sub_gf    = nullptr;

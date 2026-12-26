@@ -148,6 +148,21 @@ struct llama_context {
     struct ggml_tensor * inp_pos_bucket;    // I32 [n_batch|n_kv, n_batch]
     struct ggml_tensor * inp_embd_enc;      // F32 [n_embd, n_outputs_enc]
     struct ggml_tensor * inp_KQ_mask_cross; // F32 [n_outputs_enc, n_batch]
+    struct ggml_tensor * inp_k_idxs;        // I32 [n_batch]              - dynamic KV store cells (graph reuse)
+    struct ggml_tensor * inp_v_idxs;        // I32 [n_batch*n_embd_v_gqa] - dynamic V store flat indices
+
+    // cached decode graphs: a decode step with the same shape key can be replayed
+    // with the same ggml_cgraph objects + allocated backends. any other graph
+    // build (llama_build_graph entry) overwrites buf_compute_meta and invalidates
+    // this cache.
+    struct graph_reuse_state {
+        bool valid = false;
+        uint64_t key = 0;
+        std::vector<ggml_cgraph *> gf;
+    } graph_reuse;
+
+    uint64_t n_graphs_reused = 0;
+    uint64_t lora_version = 0; // bumped whenever the lora set or scales change
 
     // sockets
     std::string      master_ip     = "127.0.0.1";

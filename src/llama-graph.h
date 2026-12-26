@@ -77,7 +77,9 @@ void llm_build_kv_store(
                     int32_t   n_tokens,
                     int32_t   kv_head,
          const llm_build_cb & cb,
-                    int       il);
+                    int       il,
+         struct ggml_tensor * k_idxs = nullptr,
+         struct ggml_tensor * v_idxs = nullptr);
 
 struct ggml_tensor * llm_build_lora_mm(
         struct llama_context & lctx,
@@ -153,6 +155,10 @@ struct ggml_tensor * llm_build_kqv(
          const llm_build_cb & cb,
                     int       il);
 
+// can this model+cache use the dynamic (index-input) KV store? also queried by
+// llama_decode_internal to decide whether decode graphs can be replayed
+bool llama_dyn_kv_store_supported(const llama_model & model, const llama_kv_cache & kv, int64_t * n_v_gqa_out = nullptr);
+
 struct ggml_tensor * llm_build_kv(
         struct ggml_context * ctx,
        struct llama_context & lctx,
@@ -169,7 +175,9 @@ struct ggml_tensor * llm_build_kv(
                     int32_t   n_kv,
                     float     kq_scale,
          const llm_build_cb & cb,
-                    int       il);
+                    int       il,
+         struct ggml_tensor * k_idxs = nullptr,
+         struct ggml_tensor * v_idxs = nullptr);
 
 struct ggml_tensor * llm_build_copy_mask_state(
         struct ggml_context * ctx,
@@ -310,6 +318,17 @@ struct llm_build_context {
     struct ggml_tensor * build_inp_s_copy();
 
     struct ggml_tensor * build_inp_s_mask();
+
+    // dynamic KV store index inputs (graph reuse); only built when the model
+    // opts in (currently the hybrid qwen35/qwen35moe attention layers)
+    struct ggml_tensor * build_inp_k_idxs();
+
+    struct ggml_tensor * build_inp_v_idxs();
+
+    // F32/F16 cache + uniform per-layer V width + supported arch
+    bool use_dyn_kv_store() const;
+
+    int64_t dyn_v_gqa_max() const;
 
     struct ggml_cgraph * append_pooling(struct ggml_cgraph * gf);
 

@@ -137,6 +137,76 @@ int main(void) {
         CHECK(ok, "set_rows 3D broadcast (d2t)");
     }
 
+    // ---- set_rows into an F16 destination (KV-cache store path) ----
+    {
+        const int64_t NC = 3, ROWS = 5, NT = 2;
+        struct ggml_tensor * dst = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, NC, ROWS);
+        ggml_fp16_t * dd = (ggml_fp16_t *) dst->data;
+        for (int i = 0; i < NC*ROWS; ++i) dd[i] = ggml_fp32_to_fp16(0.0f);
+        struct ggml_tensor * src = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, NC, NT);
+        float sv[6] = {1.5f, -2.25f, 3.0f, 10.5f, 11.5f, 12.5f};
+        memcpy(src->data, sv, sizeof(sv));
+        struct ggml_tensor * idx = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, NT);
+        int32_t rows[2] = {1, 4};
+        memcpy(idx->data, rows, sizeof(rows));
+        struct ggml_tensor * o = ggml_set_rows(ctx, dst, src, idx);
+        ggml_graph_compute_with_ctx(ctx, build(ctx, o), 1);
+        int ok = 1;
+        for (int t = 0; t < NT; ++t) {
+            for (int c = 0; c < (int)NC; ++c) {
+                const float got = ggml_fp16_to_fp32(dd[rows[t]*NC + c]);
+                const float exp = sv[t*NC + c];
+                if (fabsf(got - exp) > 1e-3f) {
+                    printf("  f16 set_rows: row %d col %d got %f want %f\n", (int) rows[t], c, got, exp);
+                    ok = 0;
+                }
+            }
+        }
+        // untouched rows stay zero
+        for (int r = 0; r < (int)ROWS; ++r) {
+            if (r == rows[0] || r == rows[1]) continue;
+            for (int c = 0; c < (int)NC; ++c) ok = ok && (ggml_fp16_to_fp32(dd[r*NC + c]) == 0.0f);
+        }
+        CHECK(ok, "set_rows into F16 dst (kv store)");
+    }
+
+    // ---- set_rows flat [1, total] rows = the transposed V-cache store (upstream cpy_v trick) ----
+    {
+        // cache: 2 embd rows x 4 cells, laid out [e][cell]; write token t=0 at cell 1 and
+        // token t=1 at cell 3 for each embd row -> per-element flat indices
+        const int64_t CELLS = 4, EMBD = 2, NT = 2;
+        struct ggml_tensor * cache = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, CELLS, EMBD);
+        ggml_fp16_t * cd = (ggml_fp16_t *) cache->data;
+        for (int i = 0; i < CELLS*EMBD; ++i) cd[i] = ggml_fp32_to_fp16(-1.0f);
+
+        struct ggml_tensor * v = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, NT, EMBD); // [token, embd]
+        float vv[4] = {10.0f, 30.0f, 11.0f, 31.0f}; // (t0,e0),(t1,e0),(t0,e1),(t1,e1)
+        memcpy(v->data, vv, sizeof(vv));
+
+        // flat dst = [1, CELLS*EMBD]; row i1 maps to flat index e*CELLS + cell(t(i1))
+        struct ggml_tensor * v_flat = ggml_reshape_2d(ctx, v, 1, NT*EMBD);
+        struct ggml_tensor * c_flat = ggml_reshape_2d(ctx, cache, 1, CELLS*EMBD);
+        struct ggml_tensor * idx = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, NT*EMBD);
+        int32_t flat[4] = { 0*CELLS + 1, 0*CELLS + 3, 1*CELLS + 1, 1*CELLS + 3 }; // e0t0,e0t1,e1t0,e1t1
+        memcpy(idx->data, flat, sizeof(flat));
+
+        struct ggml_tensor * o = ggml_set_rows(ctx, c_flat, v_flat, idx);
+        ggml_graph_compute_with_ctx(ctx, build(ctx, o), 1);
+
+        int ok = 1;
+        for (int i1 = 0; i1 < NT*EMBD; ++i1) {
+            const float got = ggml_fp16_to_fp32(cd[flat[i1]]);
+            const float exp = ((const float *) v->data)[i1];
+            if (fabsf(got - exp) > 1e-3f) {
+                printf("  flat set_rows: i1=%d got %f want %f\n", i1, got, exp);
+                ok = 0;
+            }
+        }
+        // cells not targeted remain -1
+        ok = ok && ggml_fp16_to_fp32(cd[0]) == -1.0f && ggml_fp16_to_fp32(cd[2]) == -1.0f;
+        CHECK(ok, "set_rows flat [1,total] (transposed V store)");
+    }
+
     // ---- rope_multi: all 4 section position ids equal + single section covering the head == rope_ext ----
     {
         const int64_t D = 8, H = 2, T = 3;
