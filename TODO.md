@@ -161,9 +161,11 @@ porting checklist. Short version:
 
 ## Validation / hardening — open
 
-- [ ] Cross-machine: strengthen the numeric evidence — currently one
-  prompt × 8 greedy tokens (byte-identical across 4 configs); extend to
-  3–5 prompts and/or a short PPL run (world-2 vs world-1) on qwen2.5-0.5b.
+- [x] Cross-machine: strengthen the numeric evidence — qwen35 done
+  (2026-12-26): real 0.8B - 5 prompts + 128-token greedy byte-identical to
+  the upstream reference, PPL identical (1.5685 ± 0.06123), world2-cross
+  (12,12) and world3-cross (8,8,8) on srv1 byte-identical to world1.
+  Still open for qwen2.5-0.5b (the original one-prompt × 8-token evidence).
 - [ ] Cross-machine **auto-scheduler** (profiler-driven `-lw`) is
   untested across machines — srv1's 2×1.04 GHz cores make profiling
   impractically slow; needs two comparable machines.
