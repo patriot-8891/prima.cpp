@@ -23,11 +23,10 @@ porting checklist. Short version:
   real `Qwen3.5-0.8B` Q4_0 validated: world1 CPU == upstream reference
   (5/5 greedy prompts, tokenizer 7/7), Vulkan world1 == CPU, world2-local
   12,12/16,8/23,1/14,10/20,4 + world3/world4 synthetic == world1, chunked
-  prefill, auto-scheduler, profiler (Q4_0 bucket fix). Remaining tail:
-  world2-cross for the real model (synthetic cross passes), MTP/nextn and
-  mrope-sections graphs (P2), vectorized GDN.
-- [ ] **qwen35moe** (P0) — same ops as qwen35 (all present) + MoE FFN; reuse
-  the hybrid loader/graph; ~800 LOC upstream reference.
+  prefill, auto-scheduler, profiler (Q4_0 bucket fix), world2-cross (12,12)
+  and world3-cross (8,8,8) with the real model on srv1 (portable SSE worker,
+  greedy == world1). Remaining tail: MTP/nextn and mrope-sections graphs (P2),
+  vectorized GDN.
 - [x] **state-hybrid flake (qwen35)** — FIXED (2026-12-26). Root cause was not
   the hybrid code itself: `llama_sbatch::n_tokens` / `n_embd`
   (`src/llama-batch.h`) had no default member initializers, while the state
