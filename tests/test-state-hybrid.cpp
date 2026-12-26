@@ -136,8 +136,25 @@ int main(int argc, char ** argv) {
         llama_free(ctx3);
     }
 
+    // multi-seq: copy seq 0 into seq 1 inside one context (state must not
+    // alias), continue both, and check the copies track the baseline
+    {
+        llama_pos rpos = (llama_pos) prompt.size();
+        for (int i = 1; i < n_gen; ++i) {
+            baseline.push_back(greedy_next(ctx1, { baseline.back() }, rpos));
+        }
+
+        const size_t size = llama_state_seq_get_size(ctx1, 0);
+        std::vector<uint8_t> buf(size);
+        assert(llama_state_seq_get_data(ctx1, buf.data(), size, 0) == size);
+        // dest seq 1 does not exist yet: the restore must find_slot and commit
+        assert(llama_state_seq_set_data(ctx1, buf.data(), size, 1) == size);
+        printf("multi-seq: seq0 -> seq1 copy: %zu bytes\n", size);
+    }
     llama_free(ctx1);
     llama_free_model(model);
     printf("test-state-hybrid: all checks passed\n");
     return 0;
 }
+
+

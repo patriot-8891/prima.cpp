@@ -1051,6 +1051,8 @@ static void count_n_flops(struct model_flops * n_flops, enum ggml_type dtype, en
                     n_flops->output_q2k_f32    += n;
                     break;
                 case GGML_TYPE_Q4_K:
+                case GGML_TYPE_Q4_0: // Q4_0 shares the Q4_K scheduling bucket (both 4.5 bpw;
+                                     // the fork has no dedicated q40 flops/params fields)
                     n_flops->output_q4k_f32    += n;
                     break;
                 case GGML_TYPE_Q5_K:
@@ -1094,6 +1096,7 @@ static void count_n_flops(struct model_flops * n_flops, enum ggml_type dtype, en
                     n_flops->layer_q2k_f32    += n;
                     break;
                 case GGML_TYPE_Q4_K:
+                case GGML_TYPE_Q4_0: // shared bucket with Q4_K (4.5 bpw)
                     n_flops->layer_q4k_f32    += n;
                     break;
                 case GGML_TYPE_Q5_K:
@@ -1145,6 +1148,7 @@ static void count_n_params(struct model_params * n_params, enum ggml_type dtype,
                     n_params->input_q2k    += n_i64t;
                     break;
                 case GGML_TYPE_Q4_K:
+                case GGML_TYPE_Q4_0: // shared bucket with Q4_K (4.5 bpw)
                     n_params->input_q4k    += n_i64t;
                     break;
                 case GGML_TYPE_Q5_K:
@@ -1188,6 +1192,7 @@ static void count_n_params(struct model_params * n_params, enum ggml_type dtype,
                     n_params->output_q2k    += n_i64t;
                     break;
                 case GGML_TYPE_Q4_K:
+                case GGML_TYPE_Q4_0: // shared bucket with Q4_K (4.5 bpw)
                     n_params->output_q4k    += n_i64t;
                     break;
                 case GGML_TYPE_Q5_K:
@@ -1231,6 +1236,7 @@ static void count_n_params(struct model_params * n_params, enum ggml_type dtype,
                     n_params->layer_q2k     += n_i64t;
                     break;
                 case GGML_TYPE_Q4_K:
+                case GGML_TYPE_Q4_0: // shared bucket with Q4_K (4.5 bpw)
                     n_params->layer_q4k     += n_i64t;
                     break;
                 case GGML_TYPE_Q5_K:
