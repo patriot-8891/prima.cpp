@@ -117,6 +117,12 @@ bool llama_kv_cache_init(
 
     // does this layer belong to this cache?
     auto layer_in_cache = [&](int64_t i) {
+        // gemma4-style shared-KV: layers without their own cache reuse a
+        // source layer's cache; they get a null slot here. has_kv() is true
+        // for every layer of all other architectures (kv_source == il).
+        if (!hparams.has_kv(i)) {
+            return false;
+        }
         switch (layer_mode) {
             case 1:  return !hparams.is_recr(i);
             case 2:  return  hparams.is_recr(i);
@@ -818,7 +824,7 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
         llm.build_inp_v_idxs();
     }
 
-    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3 || model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE) && "this model is currently not supported.\n");
+    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3 || model.arch == LLM_ARCH_GEMMA4 || model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE) && "this model is currently not supported.\n");
 
     switch (model.arch) {
         case LLM_ARCH_LLAMA:
@@ -932,6 +938,10 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
         case LLM_ARCH_GEMMA3:
             {
                 result = llm.build_gemma3();
+            } break;
+        case LLM_ARCH_GEMMA4:
+            {
+                result = llm.build_gemma4();
             } break;
         case LLM_ARCH_STARCODER2:
             {

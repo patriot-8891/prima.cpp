@@ -28,7 +28,7 @@ Legend:
 ### P1
 | Arch | LOC | New ggml ops | Test model | Notes |
 |---|---|---|---|---|
-| gemma4 | 692 | none | synthetic + HF gemma-3n-…? | `is_swa_impl` from array, per-layer head dims (`n_embd_head_k_swa/v_swa`), `attention_k_eq_v`, PLE tensors, MoE variant. **Open design question (world>1): shared KV layers (E2B: 20 shared)** — options: (a) non-shared-KV models first (12B, 26B-A4B), (b) pin source+consumer layers to the same rank, (c) cross-rank KV transfer. Decide in plan mode before starting |
+| gemma4 | 692 | none (done) | **real gemma-4 E2B / E4B (HDD)** | Stage1+2 done (2026-12-26): arch/hparams + SPM-style BPE `gemma4` tokenizer (`tokenizer.ggml.model=gemma4`, U+2581 escape, raw UTF-8, `<0xHH>` byte fallback, add_bos) == `/usr/bin/llama-tokenize` byte-for-byte; per-layer head/rope dims (`n_embd_head_k_swa/v_swa`, `rope.dimension_count_swa`), shared-KV (`n_layer_kv_from_start` + `kv_source_impl`, source+consumer same SWA type), PLE (`per_layer_token_embd` Q5_K/Q6_K gathered from `inp_tokens`, projected per owned sub-graph). World-1 validated: E2B + E4B greedy == `/usr/bin/llama-completion` ("The capital of France is Paris.", "Water freezes at 0°C." exact), deterministic, coherent; no regressions on qwen35/gemma3/qwen2.5. **Pending**: world>1 (shared-KV cross-rank + PLE transport), `scripts/gen_synthetic_gguf.py` fixture, MoE variant (not in E2B/E4B - all dense), fused QKV, state save/load, profiler |
 | gemma3n | — | altup/laurel ops | skip unless asked | audio/vision; heavy |
 | glm4 / glm4moe | ~400/500 | none | THUDM/glm-4-9b | close to qwen2/qwen2moe |
 | olmo2 | ~300 | none | allenai/OLMo-2-7B | plain dense, qk-norm |

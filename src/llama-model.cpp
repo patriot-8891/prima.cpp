@@ -2850,6 +2850,120 @@ void llm_load_gemma3_tensors(
     }
 }
 
+void llm_load_gemma4_tensors(
+    llama_model_loader & ml,
+    llama_model        & model,
+    std::map<ggml_backend_buffer_type_t, ggml_context *> & ctx_map,
+    uint32_t             n_world,
+    uint32_t             my_rank,
+    const uint32_t     * n_layer_window,
+    bool                 set_needed) {
+    const auto tn = LLM_TN(model.arch);
+
+    ggml_context * ctx_input        = nullptr;
+    ggml_context * ctx_output       = nullptr;
+    ggml_context * ctx_output_split = nullptr;
+
+    if (my_rank == 0) {
+        ctx_input        = ctx_map.at(model.buft_input.buft);
+        ctx_output       = ctx_map.at(model.buft_output.buft);
+        ctx_output_split = ctx_map.at(model.buft_output.buft_matrix);
+    }
+
+    auto ctx_for_layer       = [&](int i) { return ctx_map.at(model.buft_layer[i].buft); };
+    auto ctx_for_layer_split = [&](int i) { return ctx_map.at(model.buft_layer[i].buft_matrix); };
+
+    const llama_hparams hparams = model.hparams;
+    const int64_t n_embd         = hparams.n_embd;
+    const int64_t n_vocab        = hparams.n_vocab;
+    const int64_t n_layer        = hparams.n_layer;
+    const int64_t n_embd_per_layer = hparams.n_embd_per_layer;
+
+    GGML_ASSERT(hparams.n_embd_head_k == hparams.n_embd_head_v);
+
+    if (my_rank == 0) {
+        model.tok_embd = ml.create_tensor(ctx_input, tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0, set_needed);
+
+        model.output_norm = ml.create_tensor(ctx_output, tn(LLM_TENSOR_OUTPUT_NORM, "weight"), {n_embd}, 0, set_needed);
+        model.output      = ml.create_tensor(ctx_output_split, tn(LLM_TENSOR_OUTPUT, "weight"), {n_embd, n_vocab}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        if (model.output == NULL) {
+            model.output = ml.create_tensor(ctx_output, tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, llama_model_loader::TENSOR_DUPLICATED, set_needed);
+        }
+
+        // per-layer input (PLE) tables - model level, read by row on demand
+        if (n_embd_per_layer > 0) {
+            model.per_layer_tok_embd   = ml.create_tensor(ctx_input,  tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "weight"),
+                                                         {n_embd_per_layer * n_layer, n_vocab}, 0, set_needed);
+            model.per_layer_model_proj = ml.create_tensor(ctx_output, tn(LLM_TENSOR_PER_LAYER_MODEL_PROJ, "weight"),
+                                                         {n_embd, n_embd_per_layer * n_layer}, 0, set_needed);
+            model.per_layer_proj_norm  = ml.create_tensor(ctx_output, tn(LLM_TENSOR_PER_LAYER_PROJ_NORM, "weight"),
+                                                         {n_embd_per_layer}, 0, set_needed);
+        }
+    }
+
+    // a single global rope_freqs shared by all full-attention layers
+    int rope_freqs_flag = 0;
+
+    for (int i = 0; i < n_layer; ++i) {
+        if (!this_layer_is_mine(i, n_world, my_rank, n_layer_window)) {
+            continue;
+        }
+
+        int local_i = map_layer_to_local_id(i, n_world, my_rank, n_layer_window);
+        ggml_context * ctx_layer = ctx_for_layer(local_i);
+        ggml_context * ctx_split = ctx_for_layer_split(local_i);
+
+        auto & layer = model.layers[local_i];
+
+        // per-layer head dims (SWA layers use the smaller *_swa size)
+        const int64_t n_embd_head = hparams.n_embd_head_k_at(i);
+        const int64_t n_head      = hparams.n_head(i);
+        const int64_t n_embd_k    = hparams.n_embd_k_gqa(i);
+        const int64_t n_embd_v    = hparams.n_embd_v_gqa(i);
+        const int64_t n_ff_cur    = hparams.n_ff(i);
+
+        // shared-KV layers do not own a cache and may omit their K/V projections
+        const int kv_flags = hparams.has_kv(i) ? 0 : llama_model_loader::TENSOR_NOT_REQUIRED;
+
+        layer.attn_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_NORM, "weight", i), {n_embd}, 0, set_needed);
+
+        // fused QKV (optional; E2B/E4B use separate q/k/v)
+        layer.wqkv = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_QKV, "weight", i),
+            {n_embd, n_embd_head * n_head + n_embd_k + n_embd_v}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        if (!layer.wqkv) {
+            layer.wq = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_Q, "weight", i), {n_embd, n_embd_head * n_head}, 0, set_needed);
+            layer.wk = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_K, "weight", i), {n_embd, n_embd_k}, kv_flags, set_needed);
+            layer.wv = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_V, "weight", i), {n_embd, n_embd_v}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+        }
+        layer.wo = ml.create_tensor(ctx_split, tn(LLM_TENSOR_ATTN_OUT, "weight", i), {n_embd_head * n_head, n_embd}, 0, set_needed);
+
+        layer.attn_q_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_Q_NORM, "weight", i), {n_embd_head}, 0, set_needed);
+        layer.attn_k_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_K_NORM, "weight", i), {n_embd_head}, kv_flags, set_needed);
+        layer.attn_post_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ATTN_POST_NORM, "weight", i), {n_embd}, 0, set_needed);
+
+        layer.layer_out_scale = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_LAYER_OUT_SCALE, "weight", i), {1}, llama_model_loader::TENSOR_NOT_REQUIRED, set_needed);
+
+        // full-attention layers use proportional rope via the shared rope_freqs
+        if (!hparams.is_swa(i)) {
+            layer.rope_freqs = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_ROPE_FREQS, "weight"), {n_embd_head / 2}, rope_freqs_flag, set_needed);
+            rope_freqs_flag = llama_model_loader::TENSOR_DUPLICATED;
+        }
+
+        layer.ffn_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0, set_needed);
+        layer.ffn_gate = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd, n_ff_cur}, 0, set_needed);
+        layer.ffn_down = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff_cur, n_embd}, 0, set_needed);
+        layer.ffn_up   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff_cur}, 0, set_needed);
+        layer.ffn_post_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_POST_NORM, "weight", i), {n_embd}, 0, set_needed);
+
+        // per-layer input (PLE) projections
+        if (n_embd_per_layer > 0) {
+            layer.per_layer_inp_gate   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_PER_LAYER_INP_GATE,  "weight", i), {n_embd, n_embd_per_layer}, 0, set_needed);
+            layer.per_layer_proj       = ml.create_tensor(ctx_split, tn(LLM_TENSOR_PER_LAYER_PROJ,      "weight", i), {n_embd_per_layer, n_embd}, 0, set_needed);
+            layer.per_layer_post_norm  = ml.create_tensor(ctx_layer,  tn(LLM_TENSOR_PER_LAYER_POST_NORM, "weight", i), {n_embd}, 0, set_needed);
+        }
+    }
+}
+
 void llm_load_qwen3moe_tensors(
     llama_model_loader & ml,
     llama_model        & model,
@@ -3599,6 +3713,9 @@ static bool llm_load_tensors_impl(
                 break;
             case LLM_ARCH_GEMMA3:
                 llm_load_gemma3_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);
+                break;
+            case LLM_ARCH_GEMMA4:
+                llm_load_gemma4_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);
                 break;
             case LLM_ARCH_PHI2:
                 {

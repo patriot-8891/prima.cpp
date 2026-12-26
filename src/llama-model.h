@@ -204,6 +204,12 @@ struct llama_layer {
     struct ggml_tensor * ssm_conv1d_b;
     struct ggml_tensor * ssm_dt_b;
 
+    // gemma4 per-layer input (PLE) + per-layer output scale
+    struct ggml_tensor * per_layer_inp_gate;  // blk.%d.inp_gate
+    struct ggml_tensor * per_layer_proj;      // blk.%d.proj
+    struct ggml_tensor * per_layer_post_norm; // blk.%d.post_norm
+    struct ggml_tensor * layer_out_scale;     // blk.%d.layer_output_scale
+
     // rwkv
     struct ggml_tensor * time_mix_w1;
     struct ggml_tensor * time_mix_w2;
@@ -308,6 +314,11 @@ struct llama_model {
     struct ggml_tensor * output          = nullptr;
     struct ggml_tensor * output_b        = nullptr;
     struct ggml_tensor * output_norm_enc = nullptr;
+
+    // gemma4 per-layer input (PLE) tables - model-level, read lazily by row
+    struct ggml_tensor * per_layer_tok_embd   = nullptr; // [ple*n_layer, n_vocab]
+    struct ggml_tensor * per_layer_model_proj = nullptr; // [n_embd, ple*n_layer]
+    struct ggml_tensor * per_layer_proj_norm  = nullptr; // [ple]
 
     // classifier
     struct ggml_tensor * cls       = nullptr;
@@ -477,6 +488,15 @@ void llm_load_qwen35_tensors(
         bool                 is_moe = false);
 
 void llm_load_gemma3_tensors(
+        llama_model_loader & ml,
+        llama_model        & model,
+        llama_ctx_map      & ctx_map,
+        uint32_t             n_world,
+        uint32_t             my_rank,
+        const uint32_t     * n_layer_window,
+        bool                 set_needed);
+
+void llm_load_gemma4_tensors(
         llama_model_loader & ml,
         llama_model        & model,
         llama_ctx_map      & ctx_map,

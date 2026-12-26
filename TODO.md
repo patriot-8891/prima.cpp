@@ -78,8 +78,19 @@ porting checklist. Short version:
   Quantified benefit of reuse (warm, real 0.8B, tg512): 27.79 -> 24.29
   ms/token (+12.6%); remaining gap to upstream (42.6 t/s) is ~12% - the
   repack item above.
-- [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
-  design decision (see docs/model-support.md) before starting.
+- [ ] **gemma4** (P1) — ported from upstream llama.cpp v1.2.0
+  (`src/models/gemma4.cpp`): Stage1 (2026-12-26) arch + per-layer SWA/head/rope
+  dims + shared-KV (`n_layer_kv_from_start`, `kv_source_impl`, `has_kv`/
+  `kv_source`) + PLE hparams + SPM-style `gemma4` BPE tokenizer (`unicode_regex_split`
+  `byte_encode` flag) — tokenizer == `/usr/bin/llama-tokenize` byte-for-byte.
+  Stage2 (2026-12-26) `llm_load_gemma4_tensors` + `build_gemma4` world-1
+  (PLE rebuilt per owned sub-graph; shared-KV reads source cache via
+  `llm_build_kqv(il_kv)`); KV alloc skips shared layers. Validated on real
+  E2B (35/20 shared) + E4B (42/18): greedy == upstream reference, deterministic,
+  coherent; no qwen35/gemma3/qwen2.5 regressions. **Remaining**: world>1
+  (shared-KV cross-rank + PLE transport; pin source+consumer to same rank),
+  `scripts/gen_synthetic_gguf.py` fixture, MoE variant + fused QKV (not in
+  E2B/E4B), state save/load, profiler/auto-scheduler.
 - [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek
   family, …) — see docs.
 

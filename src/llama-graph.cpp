@@ -480,22 +480,26 @@ struct ggml_tensor * llm_build_kqv(
                     int32_t   n_kv,
                     float     kq_scale,
          const llm_build_cb & cb,
-                    int       il) {
+                    int       il,
+                    int       il_kv) {
     const llama_model   & model          = lctx.model;
     const llama_hparams & hparams        = lctx.model.hparams;
     const llama_cparams & cparams        = lctx.cparams;
     const uint32_t        n_world        = cparams.n_world;
     const uint32_t        my_rank        = cparams.rank;
     const uint32_t      * n_layer_window = cparams.n_layer_window;
-    
-    const int     local_il      = map_layer_to_local_id(il, n_world, my_rank, n_layer_window);
+
+    // shared-KV models (gemma4) read the cache of a source layer (il_kv) while
+    // the query/mask/shape come from the consuming layer (il); default = own
+    const int     cache_slot    = (il_kv < 0) ? il : il_kv;
+    const int     local_il      = map_layer_to_local_id(cache_slot, n_world, my_rank, n_layer_window);
     const int64_t n_ctx         = cparams.n_ctx;
     const int64_t n_head        = hparams.n_head(il);
-    const int64_t n_head_kv     = hparams.n_head_kv(il);
-    const int64_t n_embd_head_k = hparams.n_embd_head_k;
-    const int64_t n_embd_k_gqa  = hparams.n_embd_k_gqa(il);
-    const int64_t n_embd_head_v = hparams.n_embd_head_v;
-    const int64_t n_embd_v_gqa  = hparams.n_embd_v_gqa(il);
+    const int64_t n_head_kv     = hparams.n_head_kv(cache_slot);
+    const int64_t n_embd_head_k = hparams.n_embd_head_k_at(cache_slot);
+    const int64_t n_embd_k_gqa  = hparams.n_embd_k_gqa(cache_slot);
+    const int64_t n_embd_head_v = hparams.n_embd_head_v_at(cache_slot);
+    const int64_t n_embd_v_gqa  = hparams.n_embd_v_gqa(cache_slot);
 
     struct ggml_tensor * q = ggml_permute(ctx, q_cur, 0, 2, 1, 3);
     cb(q, "q", il);
@@ -620,7 +624,8 @@ struct ggml_tensor * llm_build_kv(
          const llm_build_cb & cb,
                     int       il,
          struct ggml_tensor * k_idxs,
-         struct ggml_tensor * v_idxs) {
+         struct ggml_tensor * v_idxs,
+                    int       il_kv) {
     const llama_hparams & hparams = lctx.model.hparams;
     const llama_cparams & cparams = lctx.cparams;
 
@@ -643,7 +648,7 @@ struct ggml_tensor * llm_build_kv(
 
     struct ggml_tensor * cur;
 
-    cur  = llm_build_kqv(ctx, lctx, kv, graph, wo, wo_b, q_cur, kq_mask, n_tokens, n_kv, kq_scale, cb, il);
+    cur  = llm_build_kqv(ctx, lctx, kv, graph, wo, wo_b, q_cur, kq_mask, n_tokens, n_kv, kq_scale, cb, il, il_kv);
     cb(cur, "kqv_out", il);
 
     return cur;
@@ -1106,11 +1111,12 @@ struct ggml_cgraph * llm_build_context::build_k_shift() {
         }
         const int64_t n_head_kv = hparams.n_head_kv(il);
         const int64_t n_embd_k_gqa = hparams.n_embd_k_gqa(il);
+        const int64_t n_embd_head_k_il = hparams.n_embd_head_k_at(il);
         struct ggml_tensor * rope_factors = build_rope_factors(il);
         struct ggml_tensor * k =
             ggml_view_3d(ctx0, kv_self.k_l[il],
-                n_embd_head_k, n_head_kv, n_ctx,
-                ggml_row_size(kv_self.k_l[il]->type, n_embd_head_k),
+                n_embd_head_k_il, n_head_kv, n_ctx,
+                ggml_row_size(kv_self.k_l[il]->type, n_embd_head_k_il),
                 ggml_row_size(kv_self.k_l[il]->type, n_embd_k_gqa),
                 0);
 

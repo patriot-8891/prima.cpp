@@ -903,6 +903,7 @@ enum llama_rope_type llama_rope_type(const struct llama_model * model) {
         case LLM_ARCH_GEMMA:
         case LLM_ARCH_GEMMA2:
         case LLM_ARCH_GEMMA3:
+        case LLM_ARCH_GEMMA4:
         case LLM_ARCH_STARCODER2:
         case LLM_ARCH_OPENELM:
         case LLM_ARCH_GPTNEOX:
@@ -1691,6 +1692,9 @@ void llama_model_n_flops(
                 break;
             case LLM_ARCH_GEMMA3:
                 llm_load_gemma3_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);
+                break;
+            case LLM_ARCH_GEMMA4:
+                llm_load_gemma4_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);
                 break;
             case LLM_ARCH_RWKV6QWEN2:
                 llm_load_rwkv6qwen2_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);

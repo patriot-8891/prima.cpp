@@ -153,7 +153,8 @@ struct ggml_tensor * llm_build_kqv(
                     int32_t   n_kv,
                     float     kq_scale,
          const llm_build_cb & cb,
-                    int       il);
+                    int       il,
+                    int       il_kv = -1);
 
 // can this model+cache use the dynamic (index-input) KV store? also queried by
 // llama_decode_internal to decide whether decode graphs can be replayed
@@ -177,7 +178,8 @@ struct ggml_tensor * llm_build_kv(
          const llm_build_cb & cb,
                     int       il,
          struct ggml_tensor * k_idxs = nullptr,
-         struct ggml_tensor * v_idxs = nullptr);
+         struct ggml_tensor * v_idxs = nullptr,
+                    int       il_kv = -1);
 
 struct ggml_tensor * llm_build_copy_mask_state(
         struct ggml_context * ctx,
@@ -383,6 +385,7 @@ struct llm_build_context {
     // Gemma3: windowed variant modeled on build_qwen3() with QK-norm,
     // post-norms, GELU FFN and hybrid local/global (SWA) attention.
     std::vector<ggml_cgraph *> build_gemma3();
+    std::vector<ggml_cgraph *> build_gemma4();
 
     struct ggml_cgraph * build_phi2();
 
