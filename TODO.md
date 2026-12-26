@@ -52,6 +52,14 @@ porting checklist. Short version:
   2,2/3,1/1,3 + world3 1,1,2 == world1, test-state-hybrid round-trip,
   profile-tool clean, auto-scheduler. Real-model validation impossible (smallest
   Qwen3.5-MoE is 35B-A3B); NextN/MTP tensors are not loaded yet (P2).
+- [ ] **graph reuse stage 3 - world>1.** Reuse (cb39b0c) and the dynamic
+  KV-store (set_rows index inputs) now cover every dense arch ported to the
+  fork, but only `n_world == 1, rank == 0` replays graphs. Workers and masters
+  in world 2/3 rebuild per ubatch. Next: key the cache per rank/subgraph set
+  and skip reset/alloc on the worker loop too; also consider a 2-4 entry LRU
+  so interleaved server slots (-np 2) don't thrash the single-entry cache.
+  Validation: `SRV1_SSH all.sh` (world2-cross/world3-cross byte-identical),
+  llama-bench on host2 with -ngl splits.
 - [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
   design decision (see docs/model-support.md) before starting.
 - [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek

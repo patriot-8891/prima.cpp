@@ -624,6 +624,15 @@ struct ggml_tensor * llm_build_kv(
     const llama_hparams & hparams = lctx.model.hparams;
     const llama_cparams & cparams = lctx.cparams;
 
+    // when the context built dynamic KV-store index inputs (graph reuse), use
+    // them by default - the model builders do not need to pass them explicitly
+    if (k_idxs == nullptr && lctx.inp_k_idxs != nullptr && lctx.inp_v_idxs != nullptr) {
+        k_idxs = lctx.inp_k_idxs;
+        if (v_idxs == nullptr) {
+            v_idxs = lctx.inp_v_idxs;
+        }
+    }
+
     // these nodes are added to the graph together so that they are not reordered
     // by doing so, the number of splits in the graph is reduced
     ggml_build_forward_expand(graph, q_cur);
@@ -1335,9 +1344,22 @@ struct ggml_tensor * llm_build_context::build_inp_v_idxs() {
 // free-function form of llm_build_context::use_dyn_kv_store - also used by
 // llama_decode_internal to decide if a decode graph can be replayed
 bool llama_dyn_kv_store_supported(const llama_model & model, const llama_kv_cache & kv, int64_t * n_v_gqa_out) {
-    // opt-in per arch: only the hybrid qwen35 graph is validated for replay so far
-    if (model.arch != LLM_ARCH_QWEN35 && model.arch != LLM_ARCH_QWEN35MOE) {
-        return false;
+    // dense-attention archs ported to this fork; the recurrent half of a
+    // hybrid model is unaffected (kv_self.recurrent is false there)
+    switch (model.arch) {
+        case LLM_ARCH_LLAMA:
+        case LLM_ARCH_REFACT:
+        case LLM_ARCH_QWEN:
+        case LLM_ARCH_QWEN2:
+        case LLM_ARCH_QWEN2MOE:
+        case LLM_ARCH_QWEN3:
+        case LLM_ARCH_QWEN3MOE:
+        case LLM_ARCH_QWEN35:
+        case LLM_ARCH_QWEN35MOE:
+        case LLM_ARCH_GEMMA3:
+            break;
+        default:
+            return false;
     }
     if (kv.recurrent || kv.size == 0) {
         return false;

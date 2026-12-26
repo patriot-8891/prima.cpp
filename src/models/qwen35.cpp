@@ -116,15 +116,6 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35_impl(bool is_moe) {
     const float kq_scale = hparams.f_attention_scale == 0.0f ?
         1.0f / sqrtf((float) n_embd_head_k) : hparams.f_attention_scale;
 
-    // graph reuse: dynamic KV store cells (see llm_build_kv_store). the index
-    // inputs are built once per subgraph set; llama_set_inputs refills them.
-    struct ggml_tensor * kv_k_idxs = nullptr;
-    struct ggml_tensor * kv_v_idxs = nullptr;
-    if (use_dyn_kv_store()) {
-        kv_k_idxs = build_inp_k_idxs();
-        kv_v_idxs = build_inp_v_idxs();
-    }
-
     for (int il = 0; il < n_layer; ++il) {
         if (!this_layer_is_mine(il, n_world, my_rank, n_layer_window)) {
             if (sub_gf != nullptr && inpL != nullptr) {
@@ -353,8 +344,7 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35_impl(bool is_moe) {
             // attention (output projection applied separately below, after gating)
             cur = llm_build_kv(ctx0, lctx, kv_self, sub_gf,
                     nullptr, nullptr,
-                    Kcur, Vcur, Qcur, KQ_mask, n_tokens, kv_head, n_kv, kq_scale, cb, il,
-                    kv_k_idxs, kv_v_idxs);
+                    Kcur, Vcur, Qcur, KQ_mask, n_tokens, kv_head, n_kv, kq_scale, cb, il);
             cb(cur, "attn_pregate", il);
 
             // gate the attention output per head

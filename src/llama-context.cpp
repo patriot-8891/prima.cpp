@@ -810,6 +810,14 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
 
     llm.init();
 
+    // dynamic KV-store index inputs for the supported archs (see
+    // llama_dyn_kv_store_supported) - created once so that every llm_build_kv
+    // call in the arch builders picks them up automatically
+    if (llm.use_dyn_kv_store()) {
+        llm.build_inp_k_idxs();
+        llm.build_inp_v_idxs();
+    }
+
     GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3 || model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE) && "this model is currently not supported.\n");
 
     switch (model.arch) {
