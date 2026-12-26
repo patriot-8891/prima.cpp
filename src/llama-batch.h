@@ -23,13 +23,17 @@ struct llama_sbatch_seq {
 };
 
 // sequence-length-aware batch splitting
+// NOTE: the fields must be zero-initialized: llama_context default-constructs
+// its `sbatch` and the state restore paths (llama-state.cpp) call
+// reserve_ubatch() before the first from_batch() ever ran - with uninitialized
+// n_embd/n_tokens the ubatch buffer resizes could throw length_error
 struct llama_sbatch {
     // tokens left in this batch
-    size_t n_tokens;
+    size_t n_tokens = 0;
 
-    size_t n_embd;
+    size_t n_embd = 0;
 
-    bool logits_all; // TODO: remove once lctx.logits_all is removed too
+    bool logits_all = false; // TODO: remove once lctx.logits_all is removed too
 
     // sorted indices into the batch
     std::vector<size_t> ids;

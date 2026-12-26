@@ -1758,6 +1758,16 @@ void llama_model_n_flops(
                 // 2 flops per element; the elementwise ones are slightly
                 // overestimated, which is acceptable for scheduling purposes
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * ggml_nelements(cur));
+                if (blk_suffix == "ssm_out.weight" && model->arch == LLM_ARCH_QWEN35) {
+                    // the per-token cost of the recurrent op itself, once per
+                    // gated delta net layer: state decay + delta dot + rank-1
+                    // update + readout ~= 8 * S*S*H_v, plus the short conv
+                    // 2 * d_conv * conv_channels (F32, like the rwkv GLA branch)
+                    const int64_t ssm_state_flops = 8 * (int64_t) hparams.ssm_d_state * hparams.ssm_d_state * hparams.ssm_dt_rank;
+                    const int64_t conv_channels   = hparams.ssm_d_inner + 2 * (int64_t) hparams.ssm_n_group * hparams.ssm_d_state;
+                    const int64_t conv_flops      = 2 * (int64_t) hparams.ssm_d_conv * conv_channels;
+                    count_n_flops (n_flops, GGML_TYPE_F32, PROFILER_LAYER_BACKEND, ssm_state_flops + conv_flops);
+                }
             } else if (blk_suffix == "attn_q.bias" || blk_suffix == "attn_k.bias" || blk_suffix == "attn_v.bias" || blk_suffix == "blk.0.attn_output.bias" || blk_suffix == "ffn_down.bias") {
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, n_embd);
             } else if (blk_suffix == "ffn_gate.bias" || blk_suffix == "ffn_up.bias") {

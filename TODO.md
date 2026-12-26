@@ -28,13 +28,19 @@ porting checklist. Short version:
   mrope-sections graphs (P2), vectorized GDN.
 - [ ] **qwen35moe** (P0) — same ops as qwen35 (all present) + MoE FFN; reuse
   the hybrid loader/graph; ~800 LOC upstream reference.
-- [ ] **state-hybrid flake (qwen35)** — one occurrence in `all.sh`
-  (2026-12-26, /tmp/smoke-final2.log): `llama_state_seq_set_data` threw
-  `vector::_M_default_append` inside the ctx2 seq-state restore
-  (`tests/test-state-hybrid` line 94, `read != size`). Not reproducible in
-  8 subsequent standalone/sequence runs and a full `SRV1_SSH all.sh` re-run.
-  If it reappears: instrument the `llama_data_read` bounds in
-  `read_kv_cache_recur` (cell_count / n_layer / row header fields).
+- [x] **state-hybrid flake (qwen35)** — FIXED (2026-12-26). Root cause was not
+  the hybrid code itself: `llama_sbatch::n_tokens` / `n_embd`
+  (`src/llama-batch.h`) had no default member initializers, while the state
+  restore paths (`src/llama-state.cpp:485` whole-cache seq restore, `:858`
+  hybrid `read_kv_cache_recur`) call `sbatch.reserve_ubatch()` before the first
+  `from_batch()` ever ran - i.e. they read uninitialized memory and feed it
+  into `std::vector::resize`, which intermittently threw
+  `vector::_M_default_append` (observed once in `all.sh`,
+  /tmp/smoke-final2.log). Upstream initializes these fields. Fix: zero-init
+  the three POD members (`n_tokens`, `n_embd`, `logits_all`) in the struct.
+  Verified: `tests/test-state-hybrid` 50/50 passes (was flaky before), full
+  `SRV1_SSH all.sh` green. Fork-wide: this also affects the non-hybrid
+  recurrent seq restore path - the fix covers both.
 - [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
   design decision (see docs/model-support.md) before starting.
 - [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek
