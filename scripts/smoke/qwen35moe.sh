@@ -52,6 +52,30 @@ else
     echo "qwen35moe ref: SKIP ($REF not found)"
 fi
 
+# loader variants: fused qkvz/beta_alpha stores the same weights (concat of
+# the base per-part draws) -> world1 tokens must match the base fixture;
+# interval (8 layers, full_attention_interval only) and tied (no output) run
+moe_variant() { # <gen-arch> <fixture> <mode: match|run>
+    local vfixture="scripts/smoke/fixtures/$2.gguf"
+    local vlog="$LOG1.$2"
+    python3 scripts/gen_synthetic_gguf.py "$1" "$vfixture" || return 1
+    "$BIN/llama-cli" -m "$vfixture" -c 256 -n 16 --temp 0 -ngl 0 -p "$prompt" --world 1 \
+        </dev/null > "$vlog" 2>&1 || { echo "qwen35moe $2: FAIL (see $vlog)"; tail -20 "$vlog"; return 1; }
+    grep -a -m1 '^Hello' "$vlog" > "$vlog.out" || { echo "qwen35moe $2: no output (see $vlog)"; return 1; }
+    if [ "$3" == "match" ]; then
+        if [ "$(cat "$vlog.out")" != "$expect" ]; then
+            echo "qwen35moe $2: OUTPUT MISMATCH: expected [$expect], got [$(cat "$vlog.out")]"; return 1
+        fi
+        echo "qwen35moe $2: OK (tokens match base)"
+    else
+        echo "qwen35moe $2: OK"
+    fi
+}
+
+moe_variant qwen35moe-fused    test-qwen35moe-fused    match || rc=1
+moe_variant qwen35moe-interval test-qwen35moe-interval run   || rc=1
+moe_variant qwen35moe-tied     test-qwen35moe-tied     run   || rc=1
+
 echo "=== qwen35moe world2-local (-lw 2,2, GPU) ==="
 "$BIN/llama-cli" -m "$MODEL" -c 256 --world 2 --rank 1 \
     --master 127.0.0.1 --next 127.0.0.1 -lw '2,2' -t 2 \

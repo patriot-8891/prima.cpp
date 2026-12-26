@@ -411,11 +411,15 @@ def gen_qwen35(out, embd_f16=False, variant='base'):
     write_model(out, 'qwen35', h, t, embd_f16, extra_kv)
 
 
-def gen_qwen35moe(out, embd_f16=False):
+def gen_qwen35moe(out, embd_f16=False, variant='base'):
     # qwen35 hybrid (GDN + full attention) with a MoE FFN: 4 routed experts
     # (2 used) + 1 sigmoid-gated shared expert. Geometry matches the upstream
     # llama_model_qwen35moe loader.
-    h = dict(n_layer=4, n_embd=64, n_head=8, n_head_kv=2, head_dim=16, n_ff=64,
+    # variants (same weights where comparable):
+    #   base / fused (attn_qkv_gate + ssm_beta_alpha) / interval (8 layers,
+    #   full_attention_interval only) / tied (no output.weight)
+    n_layer = 8 if variant == 'interval' else 4
+    h = dict(n_layer=n_layer, n_embd=64, n_head=8, n_head_kv=2, head_dim=16, n_ff=64,
              d_state=16, n_group=2, dt_rank=4, d_conv=4,
              n_expert=4, n_expert_used=2, n_ff_exp=32, n_ff_shexp=64)
     E, HKV, D = h['n_embd'], h['n_head_kv'], h['head_dim']
@@ -423,26 +427,42 @@ def gen_qwen35moe(out, embd_f16=False):
     key_dim, value_dim = S * K, S * V
     conv_dim = key_dim * 2 + value_dim
     t = [('token_embd.weight', rnd((258, E))),
-         ('output_norm.weight', rnd((E,), 0.1)),
-         ('output.weight', rnd((258, E)))]
+         ('output_norm.weight', rnd((E,), 0.1))]
+    if variant != 'tied':
+        t.append(('output.weight', rnd((258, E))))
     for i in range(h['n_layer']):
-        recr = (i + 1) % 4 != 0  # layer 3 is full attention
+        recr = (i + 1) % 4 != 0  # layers 3 (and 7) are full attention
         t += [
             (f'blk.{i}.attn_norm.weight', rnd((E,), 0.1)),
             (f'blk.{i}.post_attention_norm.weight', rnd((E,), 0.1)),
         ]
         if recr:
-            t += [
-                (f'blk.{i}.attn_qkv.weight', rnd((conv_dim, E))),
-                (f'blk.{i}.attn_gate.weight', rnd((value_dim, E))),
-                (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),  # ggml ne = {DC, conv_dim}
-                (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
-                (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),  # -exp(A_log), negative decay
-                (f'blk.{i}.ssm_beta.weight', rnd((V, E))),
-                (f'blk.{i}.ssm_alpha.weight', rnd((V, E))),
-                (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
-                (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
-            ]
+            qkv   = rnd((conv_dim, E))
+            gate  = rnd((value_dim, E))
+            beta  = rnd((V, E))
+            alpha = rnd((V, E))
+            if variant == 'fused':
+                t += [
+                    (f'blk.{i}.attn_qkv_gate.weight', np.concatenate([qkv, gate], axis=0)),
+                    (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),
+                    (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
+                    (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),
+                    (f'blk.{i}.ssm_beta_alpha.weight', np.concatenate([beta, alpha], axis=0)),
+                    (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
+                    (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
+                ]
+            else:
+                t += [
+                    (f'blk.{i}.attn_qkv.weight', qkv),
+                    (f'blk.{i}.attn_gate.weight', gate),
+                    (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),
+                    (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
+                    (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),
+                    (f'blk.{i}.ssm_beta.weight', beta),
+                    (f'blk.{i}.ssm_alpha.weight', alpha),
+                    (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
+                    (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
+                ]
         else:
             t += [
                 (f'blk.{i}.attn_q.weight', rnd((h['n_head'] * D * 2, E))),  # fused Q + gate
@@ -469,9 +489,13 @@ def gen_qwen35moe(out, embd_f16=False):
         ('qwen35moe.ssm.state_size', S),
         ('qwen35moe.ssm.time_step_rank', V),
         ('qwen35moe.ssm.group_count', K),
-        ('qwen35moe.attention.recurrent_layers', [1, 1, 1, 0]),
         ('qwen35moe.rope.dimension_sections', [3, 3, 2, 0]),  # required by upstream; equal text positions == neox
     ]
+    if variant == 'interval':
+        extra_kv.append(('qwen35moe.full_attention_interval', 4))
+    else:
+        extra_kv.append(('qwen35moe.attention.recurrent_layers',
+                         [1 if (i + 1) % 4 != 0 else 0 for i in range(n_layer)]))
     write_model(out, 'qwen35moe', h, t, embd_f16, extra_kv)
 
 
@@ -496,6 +520,9 @@ def main():
         gen_qwen35(out, embd_f16)
     elif arch == 'qwen35moe':
         gen_qwen35moe(out, embd_f16)
+    elif arch.startswith('qwen35moe-'):
+        # fixture variants: qwen35moe-fused / qwen35moe-interval / qwen35moe-tied
+        gen_qwen35moe(out, embd_f16, arch[len('qwen35moe-'):])
     elif arch.startswith('qwen35-'):
         # fixture variants: qwen35-fused / qwen35-interval / qwen35-tied
         gen_qwen35(out, embd_f16, arch[len('qwen35-'):])

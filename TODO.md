@@ -25,7 +25,9 @@ porting checklist. Short version:
   12,12/16,8/23,1/14,10/20,4 + world3/world4 synthetic == world1, chunked
   prefill, auto-scheduler, profiler (Q4_0 bucket fix), world2-cross (12,12)
   and world3-cross (8,8,8) with the real model on srv1 (portable SSE worker,
-  greedy == world1). Remaining tail: MTP/nextn and mrope-sections graphs (P2),
+  greedy == world1), server checks (`scripts/smoke/qwen35-server.sh`: `-np 2`
+  concurrent slots, prompt-cache reuse, `/slots`, SIGTERM exit 0; on the real
+  model the chat template renders and answers correctly). Remaining tail: MTP/nextn and mrope-sections graphs (P2),
   vectorized GDN.
 - [x] **state-hybrid flake (qwen35)** — FIXED (2026-12-26). Root cause was not
   the hybrid code itself: `llama_sbatch::n_tokens` / `n_embd`
@@ -45,7 +47,8 @@ porting checklist. Short version:
   (…, is_moe)`); MoE FFN = softmax routing with renormalized top-k weights
   (`expert_weights_scale` honored) + sigmoid-gated shared expert. Validated:
   synthetic fixture greedy == upstream `/usr/bin/llama-completion`
-  (`scripts/smoke/qwen35moe.sh`, wired into `all.sh`), world2 splits
+  (`scripts/smoke/qwen35moe.sh`, incl. fused/interval/tied fixture variants,
+  wired into `all.sh`), world2 splits
   2,2/3,1/1,3 + world3 1,1,2 == world1, test-state-hybrid round-trip,
   profile-tool clean, auto-scheduler. Real-model validation impossible (smallest
   Qwen3.5-MoE is 35B-A3B); NextN/MTP tensors are not loaded yet (P2).
