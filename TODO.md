@@ -111,31 +111,34 @@ porting checklist. Short version:
 
 ## Performance / numerics
 
-- [ ] **qwen35 decode perf vs upstream: 24.5 -> 25.2 tok/s after graph reuse
-  (real 0.8B Q4_0, llama-bench tg32); upstream is 42.9.** The earlier
-  "build/replan is ~50 ms/token" attribution was WRONG - per-token timers with
-  reuse enabled show build+alloc ~1 ms (and skipped entirely on hits; pp512
-  improved 216 -> 254 t/s from the reuse + the alloc that remains on prefill).
-  Measured attribution of the remaining ~39 ms/token of graph compute:
-    - lm_head (tied Q8_0, 1024x248320 = 254 MB/token): 10.3 ms in a
-      micro-benchmark - ~24.6 GB/s, i.e. memory-bound on this box;
-    - Q4_0 projections + FFN: ~10-12 ms (wqkv 6144x1024 = 0.127 ms x 24 layers,
-      FFN similar);
-    - gated_delta_net_ext: 0.033 ms x 18 = 0.6 ms; state cpy 0.011 x 36 = 0.4 ms
-      - NOT a bottleneck after the SIMD rewrite (a64c800);
-    - the rest (~15-18 ms) is per-node overhead in ggml_backend_sched_compute
-      across ~1700 nodes/subgraph pass (thread barriers per op).
-  What upstream does better: fewer nodes per layer (unified recurrent memory,
-  no per-layer state gather/copy round-trips) and a cached graph *plan*.
-  Ideas, in order of expected payoff:
-    1. reduce qwen35 node count: fold gdn_l2_norm (mul/sum_rows/add1/sqrt/div
-       = 5 nodes x2) and the z-gate chain into fewer ops, or into the GDN op
-       itself (upstream has ggml_l2_norm as a real op); skip the conv/ssm state
-       copy-in when the cell is its own source (identity view; tested neutral
-       on CPU earlier, revisit once node count is lower);
-    2. extend graph reuse to world>1 (subgraph/sched per rank);
-    3. upstream-parity q8_0/q4_0 kernels with repack (small win, the kernels
-       already have AVX2 paths).
+- [ ] **qwen35 decode perf: 25.1 t/s vs upstream 42.9 (real 0.8B Q4_0, tg32,
+  llama-bench -t 8); pp512 is at parity (258 vs 242) after graph reuse.**
+  2026-12-26 follow-up measurements (method: cb_eval-based op ablation in a
+  standalone harness + ggml micro-benches):
+    - graph reuse (cb39b0c) removed the rebuild/replan: build+alloc ~1 ms on a
+      hit; pp512 216 -> 258. The earlier "build/replan ~50 ms/token" claim was
+      a timing artifact (prefill steps counted as decode) - retracted.
+    - per-node overhead is NOT the gap: a 1700-node chain of trivial ops runs
+      at 0.44 us/node (t=8) => ~0.8 ms for the whole decode graph.
+    - copy traffic: the identity state view (skip copy_mask_state gather when
+      n_seqs==1 and the cell is its own source) is kept (~+1 t/s); a full
+      in-place GDN state write (new ggml op variant without the write-back cpy)
+      measured neutral and was reverted to keep the kernel API lean.
+    - the real gap is effective weight bandwidth in the qwen35 decode graph:
+      ~504 MB/token (250 MB Q4_0 layers + 254 MB tied Q8_0 lm_head) at 25.1 t/s
+      => ~13 GB/s, while isolated kernels sustain 21-30 GB/s (40 MB working
+      sets) and qwen2.5-0.5b decode runs ~30 GB/s in-graph (491 MB at 63 t/s).
+      Suspects: 180+ distinct weight tensors interleaved with 1 MB F32 state
+      streams (TLB/L3 thrash), or n_tokens=1 row-splitting underusing threads;
+      the kernels themselves measure fine in isolation.
+  Next candidates, in order:
+    1. get direct evidence (e.g. /proc dwb counters are unavailable without
+       perf; use strace-free timing of grouped op sets) to pick between TLB/cache
+       thrash vs thread underutilization;
+    2. repack/group weights so mul_mat sees fewer, larger, contiguous buffers
+       (upstream ggml-cpu repack is the reference);
+    3. all of the above is fork-wide (any tied-embedding large-vocab model pays
+       it); qwen35 only made it visible.
 
 - [ ] **AVX2/AVX512 FMA + multi-threaded GLA** (`ggml_gated_linear_attn`).
   The fork's `ggml_compute_forward_gated_linear_attn_f32`

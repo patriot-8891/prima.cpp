@@ -79,6 +79,21 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35_impl(bool is_moe) {
     struct ggml_tensor * state_copy = build_inp_s_copy();
     struct ggml_tensor * state_mask = build_inp_s_mask();
 
+    // graph-reuse decode fast path: when a single continuing sequence owns the
+    // recurrent cell (cell.src == cell), llm_build_copy_mask_state's get_rows +
+    // mask is an identity on that row - read the cache directly and skip
+    // ~2 MiB of gather traffic per GDN layer (qwen35-0.8B: 18 layers)
+    auto recur_state = [&](struct ggml_tensor * s, int64_t n_state) -> struct ggml_tensor * {
+        if (n_seqs == 1 && n_kv_recr == 1 &&
+                kv_recur.cells[kv_head_recr].src == (int32_t) kv_head_recr) {
+            const size_t row = (size_t) n_state * ggml_element_size(s);
+            return ggml_view_2d(ctx0, s, n_state, 1, row, kv_head_recr * row);
+        }
+        return llm_build_copy_mask_state(ctx0,
+                sub_gf, s, state_copy, state_mask,
+                n_state, kv_recur.size, kv_head_recr, n_kv_recr, n_seqs);
+    };
+
     if (my_rank == 0) {
         sub_gf = ggml_new_graph_custom(ctx0, llama_model_max_nodes(model), false);
 
@@ -204,9 +219,7 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35_impl(bool is_moe) {
             gate = ggml_reshape_4d(ctx0, gate, 1, n_v_heads, n_seq_tokens, n_seqs);
 
             // conv: state (from the recurrent cache) + the qkvz projection
-            struct ggml_tensor * conv_states = llm_build_copy_mask_state(ctx0,
-                    sub_gf, kv_recur.k_l[local_il], state_copy, state_mask,
-                    n_embd_k_s, kv_recur.size, kv_head_recr, n_kv_recr, n_seqs);
+            struct ggml_tensor * conv_states = recur_state(kv_recur.k_l[local_il], n_embd_k_s);
             conv_states = ggml_reshape_3d(ctx0, conv_states, d_conv - 1, conv_dim, n_seqs);
 
             struct ggml_tensor * conv_input = ggml_concat(ctx0,
@@ -255,9 +268,7 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35_impl(bool is_moe) {
             cb(v_conv, "v_conv_predelta", il);
 
             // ssm state (from the recurrent cache): [head_v_dim, head_k_dim, H_v, n_seqs]
-            struct ggml_tensor * state = llm_build_copy_mask_state(ctx0,
-                    sub_gf, kv_recur.v_l[local_il], state_copy, state_mask,
-                    n_embd_v_s, kv_recur.size, kv_head_recr, n_kv_recr, n_seqs);
+            struct ggml_tensor * state = recur_state(kv_recur.v_l[local_il], n_embd_v_s);
             state = ggml_reshape_4d(ctx0, state, head_v_dim, head_k_dim, n_v_heads, n_seqs);
             cb(state, "state_predelta", il);
 
