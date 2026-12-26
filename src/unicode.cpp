@@ -650,7 +650,7 @@ uint32_t unicode_tolower(uint32_t cp) {
     return cp;  // Return the original code point if no lowercase mapping is found
 }
 
-std::vector<std::string> unicode_regex_split(const std::string & text, const std::vector<std::string> & regex_exprs) {
+std::vector<std::string> unicode_regex_split(const std::string & text, const std::vector<std::string> & regex_exprs, bool byte_encode) {
     // unicode categories
     static const std::map<std::string, int> k_ucat_enum = {
         { "\\p{N}", codepoint_flags::NUMBER },
@@ -823,6 +823,12 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
             bpe_words.back() += unicode_cpt_to_utf8(cpts[i]);
         }
         start += offset;
+    }
+
+    if (!byte_encode) {
+        // SPM-style BPE (gemma4): the pieces are raw UTF-8 text (spaces are
+        // already U+2581-escaped by the caller), no GPT-2 byte encoding
+        return bpe_words;
     }
 
     return unicode_byte_encoding_process(bpe_words);

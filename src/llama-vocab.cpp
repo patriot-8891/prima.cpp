@@ -469,6 +469,17 @@ struct llm_tokenizer_bpe : llm_tokenizer {
                     "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)",
                 };
                 break;
+            case LLAMA_VOCAB_PRE_TYPE_GEMMA4:
+                // Gemma 4 uses SPM-style BPE: spaces are U+2581 (▁) escaped by
+                // the caller and the text is split only on newlines (the BPE
+                // merge table operates on the whole line). No GPT-2 byte
+                // encoding - the pieces are raw UTF-8.
+                // ref: https://github.com/ggml-org/llama.cpp/pull/21343
+                regex_exprs = {
+                    "[^\\n]+|[\\n]+",
+                };
+                raw_utf8 = true;
+                break;
             default:
                 // default regex for BPE tokenization pre-processing
                 regex_exprs = {
@@ -482,6 +493,7 @@ struct llm_tokenizer_bpe : llm_tokenizer {
     }
 
     std::vector<std::string> regex_exprs;
+    bool raw_utf8 = false; // gemma4: raw UTF-8 pieces, no byte encoding
 };
 
 struct llm_tokenizer_bpe_session {
@@ -527,7 +539,18 @@ struct llm_tokenizer_bpe_session {
 
     void tokenize(const std::string & text, std::vector<llama_vocab::id> & output) {
         int final_prev_index = -1;
-        const auto word_collection = unicode_regex_split(text, bpe_tokenizer->regex_exprs);
+
+        const bool raw_utf8 = bpe_tokenizer->raw_utf8;
+
+        // gemma4 (SPM-style BPE): replace spaces with the escaped-space symbol
+        // (U+2581) so the pieces match the vocab, then split only on newlines.
+        // the pieces are raw UTF-8 (no GPT-2 byte encoding).
+        std::string prepared = text;
+        if (raw_utf8) {
+            llama_escape_whitespace(prepared);
+        }
+
+        const auto word_collection = unicode_regex_split(prepared, bpe_tokenizer->regex_exprs, /* byte_encode */ !raw_utf8);
 
         symbols_final.clear();
 
@@ -541,6 +564,14 @@ struct llm_tokenizer_bpe_session {
             if (vocab.tokenizer_ignore_merges && vocab.token_to_id.find(word) != vocab.token_to_id.end()) {
                 symbols.emplace_back(llm_symbol{-1, -1, word.c_str(), word.size()});
                 offset = word.size();
+            } else if (raw_utf8 && word.find_first_not_of('\n') == std::string::npos) {
+                // a run of only newlines: emit it as a single symbol if the
+                // vocab has it, else let BPE merge it byte by byte below
+                // ref: https://github.com/ggml-org/llama.cpp/pull/21343
+                if (vocab.token_to_id.find(word) != vocab.token_to_id.end()) {
+                    symbols.emplace_back(llm_symbol{-1, -1, word.c_str(), word.size()});
+                    offset = word.size();
+                }
             }
 
             while (offset < word.size()) {
@@ -617,6 +648,15 @@ struct llm_tokenizer_bpe_session {
                 if (token == vocab.token_to_id.end()) {
                     for (auto j = str.begin(); j != str.end(); ++j) {
                         std::string byte_str(1, *j);
+                        if (raw_utf8) {
+                            // non-byte-encoded BPE (gemma4): unknown pieces fall
+                            // back to byte tokens in "<0xHH>" form
+                            // ref: https://github.com/ggml-org/llama.cpp/pull/21343
+                            static const char * hex = "0123456789ABCDEF";
+                            const uint8_t ch = (uint8_t) *j;
+                            const char buf[7] = { '<', '0', 'x', hex[ch >> 4], hex[ch & 15], '>', 0 };
+                            byte_str.assign(buf);
+                        }
                         auto token_multibyte = vocab.token_to_id.find(byte_str);
                         if (token_multibyte != vocab.token_to_id.end()) {
                             output.push_back(token_multibyte->second);
@@ -1798,6 +1838,21 @@ int32_t llama_token_to_piece_impl(const struct llama_vocab & vocab, llama_token 
                 // NOTE: we accept all unsupported token types,
                 // suppressing them like CONTROL tokens.
                 if (attr & (attr_special | LLAMA_TOKEN_ATTR_USER_DEFINED)) {
+                    return _try_copy(token_text.data(), token_text.size());
+                }
+                if (vocab.type_pre == LLAMA_VOCAB_PRE_TYPE_GEMMA4) {
+                    // SPM-style BPE: normal pieces contain the escaped-space
+                    // symbol (U+2581), decode it back to a space; byte tokens
+                    // are stored as "<0xHH>".
+                    if (attr & LLAMA_TOKEN_ATTR_NORMAL) {
+                        std::string result = token_text;
+                        llama_unescape_whitespace(result);
+                        return _try_copy(result.data(), result.size());
+                    }
+                    if (token_text.size() == 6 && token_text.compare(0, 3, "<0x") == 0) {
+                        char byte = (char) strtol(token_text.substr(3, 2).c_str(), nullptr, 16);
+                        return _try_copy(&byte, 1);
+                    }
                     return _try_copy(token_text.data(), token_text.size());
                 }
                 if (attr & LLAMA_TOKEN_ATTR_NORMAL) {

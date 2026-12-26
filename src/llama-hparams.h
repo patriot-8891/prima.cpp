@@ -48,6 +48,17 @@ struct llama_hparams {
     uint32_t n_swa = 0; // sliding window attention (SWA)
     // per-layer SWA flag (for hybrid local/global attention patterns, e.g. gemma3)
     std::array<uint32_t, LLAMA_MAX_LAYERS> is_swa_impl = {};
+    // different head size / rope dim for the full-attention vs SWA layers
+    // (gemma4: n_embd_head_*_swa != 0 enables per-layer head dims)
+    uint32_t n_embd_head_k_swa = 0;
+    uint32_t n_embd_head_v_swa = 0;
+    uint32_t n_rot_swa = 0;
+    // gemma4 shared-KV layers: the first n_layer_kv_from_start layers own a KV
+    // cache; the rest read the cache of layer kv_source_impl[il] (== il for own)
+    int32_t  n_layer_kv_from_start = -1;
+    std::array<uint32_t, LLAMA_MAX_LAYERS> kv_source_impl = {};
+    // per-layer input embedding dim (gemma4 PLE); 0 = no PLE
+    uint32_t n_embd_per_layer = 0;
     uint32_t n_embd_head_k; // dimension of keys (d_k). d_q is assumed to be the same, but there are n_head q heads, and only n_head_kv k-v heads
     uint32_t n_embd_head_v; // dimension of values (d_v) aka n_embd_head
     uint32_t n_expert = 0;
@@ -141,6 +152,12 @@ struct llama_hparams {
         if (this->n_rot         != other.n_rot)         return true;
         if (this->n_swa         != other.n_swa)         return true;
         if (this->is_swa_impl   != other.is_swa_impl)   return true;
+        if (this->n_embd_head_k_swa     != other.n_embd_head_k_swa)     return true;
+        if (this->n_embd_head_v_swa     != other.n_embd_head_v_swa)     return true;
+        if (this->n_rot_swa             != other.n_rot_swa)             return true;
+        if (this->n_layer_kv_from_start != other.n_layer_kv_from_start) return true;
+        if (this->kv_source_impl        != other.kv_source_impl)        return true;
+        if (this->n_embd_per_layer      != other.n_embd_per_layer)      return true;
         if (this->n_embd_head_k != other.n_embd_head_k) return true;
         if (this->n_embd_head_v != other.n_embd_head_v) return true;
         if (this->n_expert      != other.n_expert)      return true;
@@ -261,16 +278,51 @@ struct llama_hparams {
         return n_head/n_head_kv;
     }
 
+    // per-layer head dims / rope dims (gemma4: SWA layers use the *_swa sizes)
+    uint32_t n_embd_head_k_at(uint32_t il) const {
+        if (n_embd_head_k_swa != 0 && is_swa(il)) {
+            return n_embd_head_k_swa;
+        }
+        return n_embd_head_k;
+    }
+    uint32_t n_embd_head_v_at(uint32_t il) const {
+        if (n_embd_head_v_swa != 0 && is_swa(il)) {
+            return n_embd_head_v_swa;
+        }
+        return n_embd_head_v;
+    }
+    uint32_t n_rot_at(uint32_t il) const {
+        if (n_rot_swa != 0 && is_swa(il)) {
+            return n_rot_swa;
+        }
+        return n_rot;
+    }
+
+    // shared-KV (gemma4): does layer il own a KV cache, and if not, which
+    // layer's cache does it read? (has_kv == true / il for all other archs)
+    bool has_kv(uint32_t il) const {
+        return kv_source(il) == il;
+    }
+    uint32_t kv_source(uint32_t il) const {
+        if (n_layer_kv_from_start < 0) {
+            return il; // no shared-KV scheme: every layer owns its cache
+        }
+        if (il < n_layer) {
+            return kv_source_impl[il];
+        }
+        return il;
+    }
+
     uint32_t n_embd_k_gqa(uint32_t il = 0) const { // dimension of key embeddings across all k-v heads
         const uint32_t n_head_kv = this->n_head_kv(il);
 
-        return n_embd_head_k * n_head_kv;
+        return n_embd_head_k_at(il) * n_head_kv;
     }
 
     uint32_t n_embd_v_gqa(uint32_t il = 0) const { // dimension of value embeddings across all k-v heads
         const uint32_t n_head_kv = this->n_head_kv(il);
 
-        return n_embd_head_v * n_head_kv;
+        return n_embd_head_v_at(il) * n_head_kv;
     }
 
     uint32_t n_embd_k_s() const { // dimension of the rolling state embeddings

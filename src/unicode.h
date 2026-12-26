@@ -64,4 +64,7 @@ uint8_t unicode_utf8_to_byte(const std::string & utf8);
 
 uint32_t unicode_tolower(uint32_t cp);
 
-std::vector<std::string> unicode_regex_split(const std::string & text, const std::vector<std::string> & regex_exprs);
+// byte_encode = true: GPT-2 style byte encoding of the pieces (classic BPE).
+// byte_encode = false: raw UTF-8 pieces (SPM-style BPE, e.g. the gemma4
+// pre-tokenizer, where spaces are U+2581 escaped in the text beforehand)
+std::vector<std::string> unicode_regex_split(const std::string & text, const std::vector<std::string> & regex_exprs, bool byte_encode = true);

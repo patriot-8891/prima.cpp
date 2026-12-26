@@ -127,6 +127,7 @@ extern "C" {
         LLAMA_VOCAB_PRE_TYPE_MINERVA        = 27,
         LLAMA_VOCAB_PRE_TYPE_DEEPSEEK3_LLM  = 28,
         LLAMA_VOCAB_PRE_TYPE_QWEN35         = 29,
+        LLAMA_VOCAB_PRE_TYPE_GEMMA4         = 30,
     };
 
     enum llama_rope_type {

@@ -938,6 +938,65 @@ void llm_load_hparams(
                    ? 1.0f/sqrtf(float(hparams.n_embd/hparams.n_head(0)))
                    : 1.0f/sqrtf(float(hparams.n_embd_head_k));
             } break;
+        case LLM_ARCH_GEMMA4:
+            {
+                // hybrid local/global + shared-KV + per-layer-input (PLE)
+                // ref: upstream llama.cpp v1.2.0 src/models/gemma4.cpp
+                ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW, hparams.n_swa);
+
+                // per-layer SWA flag from the bool pattern array
+                std::array<uint32_t, LLAMA_MAX_LAYERS> pattern_arr = {};
+                ml.get_arr(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, pattern_arr, false);
+                for (uint32_t il = 0; il < hparams.n_layer; ++il) {
+                    hparams.is_swa_impl[il] = pattern_arr[il] != 0;
+                }
+                for (uint32_t il = hparams.n_layer; il < LLAMA_MAX_LAYERS; ++il) {
+                    hparams.is_swa_impl[il] = false;
+                }
+
+                ml.get_key(LLM_KV_ROPE_FREQ_BASE_SWA, hparams.rope_freq_base_train_swa, false);
+
+                // the SWA layers use a smaller head dim and rope dim; the
+                // full-attention layers use the generic key/value_length + n_rot
+                ml.get_key(LLM_KV_ATTENTION_KEY_LENGTH_SWA,   hparams.n_embd_head_k_swa, false);
+                ml.get_key(LLM_KV_ATTENTION_VALUE_LENGTH_SWA, hparams.n_embd_head_v_swa, false);
+                ml.get_key(LLM_KV_ROPE_DIMENSION_COUNT_SWA,   hparams.n_rot_swa,         false);
+
+                // per-layer input embeddings (PLE)
+                ml.get_key(LLM_KV_EMBEDDING_LENGTH_PER_LAYER, hparams.n_embd_per_layer, false);
+
+                // default kv_source to self, then override the trailing shared
+                // layers to read the cache of the last pre-shared layer of the
+                // same SWA type (E2B: 20 shared, sources at from_start-1/-2)
+                for (uint32_t il = 0; il < LLAMA_MAX_LAYERS; ++il) {
+                    hparams.kv_source_impl[il] = il;
+                }
+                uint32_t n_kv_shared_layers = 0;
+                ml.get_key(LLM_KV_ATTENTION_SHARED_KV_LAYERS, n_kv_shared_layers, false);
+                if (n_kv_shared_layers > 0) {
+                    const int32_t from_start = (int32_t) hparams.n_layer - (int32_t) n_kv_shared_layers;
+                    GGML_ASSERT(from_start >= 2 && "gemma4 shared_kv_layers must leave >=2 KV layers");
+                    hparams.n_layer_kv_from_start = from_start;
+                    for (int32_t il = from_start; il < (int32_t) hparams.n_layer; ++il) {
+                        hparams.kv_source_impl[il] = from_start - (hparams.is_swa(il) ? 2 : 1);
+                    }
+                } else {
+                    hparams.n_layer_kv_from_start = -1;
+                }
+
+                hparams.f_final_logit_softcapping = 0.0f;
+                ml.get_key(LLM_KV_FINAL_LOGIT_SOFTCAPPING, hparams.f_final_logit_softcapping, false);
+                ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
+
+                // self.scaling == 1.0 (no pre-attention scaling)
+                hparams.f_attention_scale = 1.0f;
+
+                switch (hparams.n_layer) {
+                    case 35: model.type = e_model::MODEL_2B; break; // E2B
+                    case 42: model.type = e_model::MODEL_4B; break; // E4B
+                    default: model.type = e_model::MODEL_UNKNOWN;
+                }
+            } break;
         case LLM_ARCH_STARCODER2:
             {
                 ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS, hparams.f_norm_eps);
@@ -1343,8 +1402,14 @@ static void llm_load_vocab(
             vocab.special_pad_id  = 0;
             vocab.special_cls_id  = 101;
             vocab.special_mask_id = 103;
-        } else if (tokenizer_model == "gpt2") {
+        } else if (tokenizer_model == "gpt2" || tokenizer_model == "gemma4") {
             vocab.type = LLAMA_VOCAB_TYPE_BPE;
+
+            // gemma4 uses SPM-style BPE; force its pre-tokenizer even though
+            // the GGUF carries no explicit tokenizer.ggml.pre key
+            if (tokenizer_model == "gemma4") {
+                tokenizer_pre = "gemma4";
+            }
 
             // read bpe merges and populate bpe ranks
             const int merges_keyidx = gguf_find_key(ctx, kv(LLM_KV_TOKENIZER_MERGES).c_str());
@@ -1483,6 +1548,10 @@ static void llm_load_vocab(
             } else if (
                 tokenizer_pre == "qwen35") {
                 vocab.type_pre = LLAMA_VOCAB_PRE_TYPE_QWEN35;
+                vocab.tokenizer_clean_spaces = false;
+            } else if (
+                tokenizer_pre == "gemma4") {
+                vocab.type_pre = LLAMA_VOCAB_PRE_TYPE_GEMMA4;
                 vocab.tokenizer_clean_spaces = false;
             } else if (
                 tokenizer_pre == "stablelm2") {
@@ -1734,6 +1803,11 @@ static void llm_load_vocab(
             if (ml.get_key(LLM_KV_TOKENIZER_ADD_EOS, temp, false)) {
                 vocab.tokenizer_add_eos = temp;
             }
+        }
+
+        // Gemma 4 always prepends BOS (ref llama.cpp PR #21500)
+        if (vocab.type_pre == LLAMA_VOCAB_PRE_TYPE_GEMMA4 && !vocab.tokenizer_add_bos) {
+            vocab.tokenizer_add_bos = true;
         }
 
         // find EOT token: "<|eot_id|>", "<|im_end|>", "<end_of_turn>", etc.
