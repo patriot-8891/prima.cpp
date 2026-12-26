@@ -119,34 +119,21 @@ porting checklist. Short version:
 
 ## Performance / numerics
 
-- [ ] **qwen35 decode perf: 25.1 t/s vs upstream 42.9 (real 0.8B Q4_0, tg32,
-  llama-bench -t 8); pp512 is at parity (258 vs 242) after graph reuse.**
-  2026-12-26 follow-up measurements (method: cb_eval-based op ablation in a
-  standalone harness + ggml micro-benches):
-    - graph reuse (cb39b0c) removed the rebuild/replan: build+alloc ~1 ms on a
-      hit; pp512 216 -> 258. The earlier "build/replan ~50 ms/token" claim was
-      a timing artifact (prefill steps counted as decode) - retracted.
-    - per-node overhead is NOT the gap: a 1700-node chain of trivial ops runs
-      at 0.44 us/node (t=8) => ~0.8 ms for the whole decode graph.
-    - copy traffic: the identity state view (skip copy_mask_state gather when
-      n_seqs==1 and the cell is its own source) is kept (~+1 t/s); a full
-      in-place GDN state write (new ggml op variant without the write-back cpy)
-      measured neutral and was reverted to keep the kernel API lean.
-    - the real gap is effective weight bandwidth in the qwen35 decode graph:
-      ~504 MB/token (250 MB Q4_0 layers + 254 MB tied Q8_0 lm_head) at 25.1 t/s
-      => ~13 GB/s, while isolated kernels sustain 21-30 GB/s (40 MB working
-      sets) and qwen2.5-0.5b decode runs ~30 GB/s in-graph (491 MB at 63 t/s).
-      Suspects: 180+ distinct weight tensors interleaved with 1 MB F32 state
-      streams (TLB/L3 thrash), or n_tokens=1 row-splitting underusing threads;
-      the kernels themselves measure fine in isolation.
-  Next candidates, in order:
-    1. get direct evidence (e.g. /proc dwb counters are unavailable without
-       perf; use strace-free timing of grouped op sets) to pick between TLB/cache
-       thrash vs thread underutilization;
-    2. repack/group weights so mul_mat sees fewer, larger, contiguous buffers
-       (upstream ggml-cpu repack is the reference);
-    3. all of the above is fork-wide (any tied-embedding large-vocab model pays
-       it); qwen35 only made it visible.
+- [x] **qwen35 decode perf - corrected measurement (2026-12-26).** The
+  "24.5 vs 42.9 t/s (-40%)" story was a measurement artifact. Direct per-token
+  timing probe (/tmp/tg-probe, same code path as llama-bench): with a cold
+  page cache the first ~200 tokens run at 41-50 ms and decay to ~26 ms once the
+  504 MB of weights are hot - so short-burst numbers (tg32) mostly measure
+  page-cache warming, and llama_perf's t_eval_us additionally under-counts
+  because llama_decode is async. Warm steady-state, back-to-back runs:
+    tg256: fork 26.1-26.9 ms/token (37-38 t/s) vs upstream 23.6 ms (42.4 t/s)
+    pp512: fork 258 t/s vs upstream 241 t/s (fork ahead)
+  Residual decode gap is ~11%, consistent with upstream's CPU repack / plan
+  cache - not a qwen35 bug, not bandwidth-bound below that. No further qwen35
+  perf work scheduled; remaining perf ideas (fork-wide, optional):
+    - warm the weights during llama_load_model (touch pages) so short
+      generations do not pay the page-in in their first ~100 tokens;
+    - port the upstream ggml-cpu x86 repack for Q4_0/Q8_0 (measured ~11%).
 
 - [ ] **AVX2/AVX512 FMA + multi-threaded GLA** (`ggml_gated_linear_attn`).
   The fork's `ggml_compute_forward_gated_linear_attn_f32`
