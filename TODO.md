@@ -111,16 +111,23 @@ porting checklist. Short version:
 
 ## Performance / numerics
 
-- [ ] **qwen35 decode is ~40% slower than upstream (25 vs 39 tok/s on the real
-  0.8B Q4_0)** — measured 2026-12-26. NOT the GDN kernel: porting it to
-  `ggml_vec_dot_f32`/`ggml_vec_mad_f32` (commit on `research`) barely moved it.
-  A control run on qwen2.5-0.5b Q4_K_M shows fork 61.2 vs ref 65.3 tok/s, so
-  the gap is qwen35-specific: the tied Q8_0 `token_embd` used as lm_head reads
-  ~262 MB per token (bandwidth-bound), and this fork's `ggml_vec_dot_q8_0_q8_0`
-  / Q4_0 kernels are from the older llama.cpp baseline. Options: port the newer
-  AVX2/AVX-VNNI q8_0/q4_0 dot kernels from upstream, or graph reuse for decode.
-  Fork-wide issue (affects every tied-embedding model), tracked here because
-  qwen3.5 GGUFs are tied by default.
+- [ ] **qwen35 decode is ~40% slower than upstream (24.5 vs 42.9 tok/s on the
+  real 0.8B Q4_0, llama-bench tg32, 2026-12-26)** — root cause measured with
+  temporary Timer instrumentation in llama_decode_internal: per decoded token
+  `llama_build_graph` takes ~24 ms and `ggml_backend_sched_alloc_graph` ~25 ms,
+  while the actual compute is only 8-14 ms. The fork rebuilds and re-plans all
+  three subgraphs on every decode step (the decode graph is ~1700 nodes for
+  qwen35); upstream caches reused graphs (its bench prints "graphs reused").
+  Not qwen35-kernel-specific: prefill is at parity (216 vs 242 pp512) and
+  qwen2.5-0.5b decode is 61 vs 65 t/s (fewer nodes -> smaller overhead).
+  Measured dead ends: SIMD-izing the GDN core (a64c800) moved tg by +0.2 t/s;
+  forcing kv_recur into host buffers did not help -ngl 99 (7.7 vs 9.3, noise)
+  and was reverted. The real fix is fork-wide **graph reuse** (cache
+  (subgraphs, sched, gallocr) keyed by the ubatch shape and re-bind inputs on
+  equal-shape decodes; upstream llama.cpp's llama-context graph-reuse is the
+  reference design) - a separate task touching every model, not qwen35.
+  Keep the hybrid-only micro wins that made it in (identity state view when
+  n_seqs==1 && cell.src==self: skips the get_rows+mask gather of ~2 MiB/layer).
 
 - [ ] **AVX2/AVX512 FMA + multi-threaded GLA** (`ggml_gated_linear_attn`).
   The fork's `ggml_compute_forward_gated_linear_attn_f32`
