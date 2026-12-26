@@ -708,13 +708,35 @@ void llm_load_hparams(
                 // mark recurrent (linear attention) layers; MTP layers (none in
                 // this fork yet) would be dense attention-only
                 {
-                    std::array<uint32_t, 256> recr = {};
-                    if (ml.get_key_or_arr(LLM_KV_ATTENTION_RECURRENT_LAYERS, recr, hparams.n_layer, false)) {
-                        // list of 0/1 flags per layer
-                        for (uint32_t i = 0; i < hparams.n_layer; ++i) {
-                            hparams.set_recr(i, recr[i] != 0);
+                    // upstream writes attention.recurrent_layers with length
+                    // n_layer_all (trunk + NextN/MTP) - accept any array that
+                    // covers the trunk and use its first n_layer flags
+                    bool have_flags = false;
+                    {
+                        std::vector<uint32_t> recr;
+                        if (ml.get_arr(LLM_KV_ATTENTION_RECURRENT_LAYERS, recr, false)
+                                && (uint32_t) recr.size() >= hparams.n_layer) {
+                            for (uint32_t i = 0; i < hparams.n_layer; ++i) {
+                                hparams.set_recr(i, recr[i] != 0);
+                            }
+                            if (recr.size() > hparams.n_layer) {
+                                LLAMA_LOG_WARN("%s: attention.recurrent_layers has %zu flags for %u trunk layers - "
+                                        "the tail (NextN/MTP) is ignored, MTP is not implemented in this fork\n",
+                                        __func__, recr.size(), hparams.n_layer);
+                            }
+                            have_flags = true;
                         }
-                    } else {
+                    }
+                    if (!have_flags) {
+                        uint32_t single = 0;
+                        if (ml.get_key(LLM_KV_ATTENTION_RECURRENT_LAYERS, single, false)) {
+                            for (uint32_t i = 0; i < hparams.n_layer; ++i) {
+                                hparams.set_recr(i, single != 0);
+                            }
+                            have_flags = true;
+                        }
+                    }
+                    if (!have_flags) {
                         // upstream default
                         uint32_t full_attn_interval = 4;
                         ml.get_key(LLM_KV_FULL_ATTENTION_INTERVAL, full_attn_interval, false);

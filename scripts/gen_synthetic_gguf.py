@@ -405,6 +405,10 @@ def gen_qwen35(out, embd_f16=False, variant='base'):
     ]
     if variant == 'interval':
         extra_kv.append(('qwen35.full_attention_interval', 4))
+    elif variant == 'mtpflags':
+        # upstream-style long flags array (trunk + one NextN/MTP layer flag):
+        # the loader must truncate to n_layer and match the base weights
+        extra_kv.append(('qwen35.attention.recurrent_layers', [1, 1, 1, 0, 0]))
     else:
         extra_kv.append(('qwen35.attention.recurrent_layers',
                          [1 if (i + 1) % 4 != 0 else 0 for i in range(n_layer)]))

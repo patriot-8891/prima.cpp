@@ -56,6 +56,7 @@ variant_run() { # <gen-arch> <fixture-name> <mode: match|run>
 }
 
 variant_run qwen35-fused   test-qwen35-fused   match   || rc=1
+variant_run qwen35-mtpflags test-qwen35-mtpflags match   || rc=1
 variant_run qwen35-interval test-qwen35-interval run    || rc=1
 variant_run qwen35-tied    test-qwen35-tied    run     || rc=1
 
