@@ -14,3 +14,11 @@ fi
 make -s GGML_VULKAN=1 tests/test-state-hybrid -j8 > /dev/null
 
 ./tests/test-state-hybrid "$MODEL"
+
+# the MoE hybrid must round-trip the same way (state code is arch-agnostic,
+# but the layer modes / tensor shapes differ)
+MOE=${MOE:-scripts/smoke/fixtures/test-qwen35moe.gguf}
+if [ ! -f "$MOE" ]; then
+    python3 scripts/gen_synthetic_gguf.py qwen35moe "$MOE" || exit 1
+fi
+./tests/test-state-hybrid "$MOE"
