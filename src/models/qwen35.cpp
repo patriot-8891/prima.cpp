@@ -43,11 +43,11 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35() {
 
     // gated delta net geometry (see llm_load_qwen35_tensors)
     const int64_t head_k_dim = hparams.ssm_d_state;
-    const int64_t head_v_dim = hparams.ssm_d_state;
     const int64_t n_k_heads  = hparams.ssm_n_group;
     const int64_t n_v_heads  = hparams.ssm_dt_rank;
+    const int64_t head_v_dim = hparams.ssm_d_inner / n_v_heads; // == head_k_dim (checked in llm_load_hparams)
     const int64_t key_dim    = head_k_dim * n_k_heads;
-    const int64_t value_dim  = head_v_dim * n_v_heads;
+    const int64_t value_dim  = head_v_dim * n_v_heads;          // == hparams.ssm_d_inner
     const int64_t conv_dim   = key_dim * 2 + value_dim;
     const int64_t d_conv     = hparams.ssm_d_conv;
     const float   eps_norm   = hparams.f_norm_rms_eps;

@@ -372,7 +372,7 @@ def gen_qwen35(out, embd_f16=False):
         ]
     extra_kv = [
         ('qwen35.ssm.conv_kernel', DC),
-        ('qwen35.ssm.inner_size', conv_dim),
+        ('qwen35.ssm.inner_size', value_dim),  # upstream: ssm_d_inner = head_v_dim * n_v_heads
         ('qwen35.ssm.state_size', S),
         ('qwen35.ssm.time_step_rank', V),
         ('qwen35.ssm.group_count', K),

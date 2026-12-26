@@ -682,12 +682,12 @@ void llm_load_hparams(
             {
                 ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
 
-                // linear attention (gated delta net) parameters
-                ml.get_key(LLM_KV_SSM_CONV_KERNEL,    hparams.ssm_d_conv,  false);
-                ml.get_key(LLM_KV_SSM_INNER_SIZE,     hparams.ssm_d_inner, false);
-                ml.get_key(LLM_KV_SSM_STATE_SIZE,     hparams.ssm_d_state, false);
-                ml.get_key(LLM_KV_SSM_TIME_STEP_RANK, hparams.ssm_dt_rank, false);
-                ml.get_key(LLM_KV_SSM_GROUP_COUNT,    hparams.ssm_n_group, false);
+                // linear attention (gated delta net) parameters (all required, as upstream)
+                ml.get_key(LLM_KV_SSM_CONV_KERNEL,    hparams.ssm_d_conv);
+                ml.get_key(LLM_KV_SSM_INNER_SIZE,     hparams.ssm_d_inner);
+                ml.get_key(LLM_KV_SSM_STATE_SIZE,     hparams.ssm_d_state);
+                ml.get_key(LLM_KV_SSM_TIME_STEP_RANK, hparams.ssm_dt_rank);
+                ml.get_key(LLM_KV_SSM_GROUP_COUNT,    hparams.ssm_n_group);
 
                 // rope.sections (t, h, w, e); text-only inference keeps all four
                 // positions equal, which is equivalent to neox rope
@@ -708,8 +708,10 @@ void llm_load_hparams(
                             hparams.set_recr(i, recr[i] != 0);
                         }
                     } else {
+                        // upstream default
                         uint32_t full_attn_interval = 4;
-                        if (ml.get_key(LLM_KV_FULL_ATTENTION_INTERVAL, full_attn_interval, false) && full_attn_interval > 0) {
+                        ml.get_key(LLM_KV_FULL_ATTENTION_INTERVAL, full_attn_interval, false);
+                        if (full_attn_interval > 0) {
                             for (uint32_t i = 0; i < hparams.n_layer; ++i) {
                                 hparams.set_recr(i, (i + 1) % full_attn_interval != 0);
                             }
@@ -717,19 +719,19 @@ void llm_load_hparams(
                     }
                 }
 
-                // gated delta net geometry: derive the conv/state row sizes used
-                // by the KV cache. Per-head layout (see llm_load_qwen35_tensors):
-                //   head_k_dim = ssm_d_state, n_k = ssm_n_group, n_v = ssm_dt_rank
-                //   conv_dim   = 2*key_dim + value_dim = ssm_d_state * (2*n_k + n_v)
-                //   ssm state  = head_v_dim x head_k_dim x n_v = ssm_d_state^2 * n_v
-                {
-                    const uint32_t conv_dim = hparams.ssm_d_state * (2 * hparams.ssm_n_group + hparams.ssm_dt_rank);
-                    if (conv_dim > 0) {
-                        hparams.ssm_d_inner         = conv_dim;
-                        hparams.n_embd_k_s_override = (hparams.ssm_d_conv > 0 ? hparams.ssm_d_conv - 1 : 0) * conv_dim;
-                        hparams.n_embd_v_s_override = hparams.ssm_d_state * hparams.ssm_d_state * hparams.ssm_dt_rank;
-                    }
+                // gated delta net geometry (upstream llama_model_qwen35):
+                //   head_k_dim = head_v_dim = ssm_d_state, n_k = ssm_n_group,
+                //   n_v = ssm_dt_rank, value_dim = ssm_d_inner = head_v_dim * n_v.
+                // ssm_d_inner is kept as loaded from the GGUF; the conv/ssm state
+                // row sizes follow from the generic hparams formulas.
+                if (hparams.ssm_dt_rank == 0 ||
+                        hparams.ssm_d_inner % hparams.ssm_dt_rank != 0 ||
+                        hparams.ssm_d_inner / hparams.ssm_dt_rank != hparams.ssm_d_state) {
+                    throw std::runtime_error(format("%s: inconsistent gated delta net geometry: ssm.inner_size %u is not state_size %u * time_step_rank %u\n",
+                                __func__, hparams.ssm_d_inner, hparams.ssm_d_state, hparams.ssm_dt_rank));
                 }
+                LLAMA_LOG_INFO("%s: qwen35 gated delta net: state_size %u, group_count %u, time_step_rank %u, inner_size %u, conv_kernel %u\n",
+                        __func__, hparams.ssm_d_state, hparams.ssm_n_group, hparams.ssm_dt_rank, hparams.ssm_d_inner, hparams.ssm_d_conv);
 
                 switch (hparams.n_layer) {
                     default: model.type = e_model::MODEL_UNKNOWN;
@@ -1435,6 +1437,10 @@ static void llm_load_vocab(
             } else if (
                 tokenizer_pre == "qwen2" || tokenizer_pre == "deepseek-r1-qwen") {
                 vocab.type_pre = LLAMA_VOCAB_PRE_TYPE_QWEN2;
+                vocab.tokenizer_clean_spaces = false;
+            } else if (
+                tokenizer_pre == "qwen35") {
+                vocab.type_pre = LLAMA_VOCAB_PRE_TYPE_QWEN35;
                 vocab.tokenizer_clean_spaces = false;
             } else if (
                 tokenizer_pre == "stablelm2") {
@@ -2545,12 +2551,16 @@ void llm_load_qwen35_tensors(
     const int64_t n_vocab       = hparams.n_vocab;
     const int64_t n_layer       = hparams.n_layer;
 
-    // gated delta net geometry (see llama_model_qwen35::load_arch_tensors upstream)
+    // gated delta net geometry (see llama_model_qwen35 upstream):
+    //   head_k_dim = ssm_d_state, head_v_dim = ssm_d_inner / n_v_heads (== head_k_dim,
+    //   checked in llm_load_hparams), n_k = ssm_n_group, n_v = ssm_dt_rank,
+    //   value_dim = head_v_dim * n_v == ssm_d_inner
     const int64_t head_k_dim  = hparams.ssm_d_state;
     const int64_t n_k_heads   = hparams.ssm_n_group;
     const int64_t n_v_heads   = hparams.ssm_dt_rank;
+    const int64_t head_v_dim  = hparams.ssm_d_inner / n_v_heads;
     const int64_t key_dim     = head_k_dim * n_k_heads;
-    const int64_t value_dim   = head_k_dim * n_v_heads; // head_v_dim == ssm_d_state
+    const int64_t value_dim   = head_v_dim * n_v_heads;
     const int64_t conv_dim    = key_dim * 2 + value_dim;
 
     if (my_rank == 0) {
@@ -2609,7 +2619,7 @@ void llm_load_qwen35_tensors(
                 layer.ssm_alpha = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_ALPHA, "weight", i), {n_embd, n_v_heads}, 0, set_needed);
             }
 
-            layer.ssm_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_SSM_NORM, "weight", i), {head_k_dim}, 0, set_needed);
+            layer.ssm_norm = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_SSM_NORM, "weight", i), {head_v_dim}, 0, set_needed);
             layer.ssm_out  = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_OUT,  "weight", i), {value_dim, n_embd}, 0, set_needed);
         }
 
