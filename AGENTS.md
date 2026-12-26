@@ -168,10 +168,38 @@ this is a personal fork; do **not** open PRs to upstream.
   runs and `GGML_VULKAN=ON` — use the Makefile for anything distributed.
 - Binaries: `llama-cli`, `llama-server`, `profile-tool`.
 
+## Resource limits (mandatory, 2026-12-26)
+
+Added after two emergency restarts caused by background PPL runs eating the
+host. These rules bind every Act/Build session:
+
+- **CPU budget: max 12 threads across ALL concurrent processes.**
+  `make -j12` max; `llama-* -t 12` absolute cap. Real-model validation runs
+  use `-t 8`; world2-local: worker `-t 2` + master `-t 6` (<= 8);
+  srv1 `-t 2` (passive cooling).
+- **`llama-perplexity` is FORBIDDEN in Build** unless the user explicitly
+  approves it in Plan. If approved: `-t 4` strictly, foreground, wrapped in
+  `timeout`, short corpus, NEVER backgrounded (no setsid/nohup/`&`), no
+  other heavy job running at the same time.
+- Long model runs: foreground with `timeout`, short prompts (<= 24 tokens),
+  one heavy process at a time; large models are read in place from
+  `/mnt/SLAVE/GGUF` (HDD, mmap) — never copy them, never warm them manually.
+- Before/after heavy runs: check for leftovers (`pgrep -x llama-cli`,
+  `pgrep -x llama-perplexity`, …) and kill own stragglers; check `uptime`
+  load before starting anything heavy.
+- **Commit after every small step/stage** — an emergency restart must cost
+  minutes of work, not a whole session.
+- Real-model validation = greedy short prompts vs `/usr/bin/llama-completion
+  -no-cnv`, world1 vs world2-local byte-identical, MTP-skip log check.
+  Numeric PPL evidence is NOT part of the Build loop; greedy flips at
+  near-equal logits are the documented cross-version noise floor.
+- If something goes off-script — stop and report to Plan instead of
+  launching heavy diagnostics.
+
 ## Validation before committing
 
-1. `make -j$(nproc) GGML_VULKAN=1` (and a CPU-only pass) — 0 new warnings.
-2. `make -j$(nproc) GGML_VULKAN=1 tests/test-layer-window && ./tests/test-layer-window`
+1. `make -j12 GGML_VULKAN=1` (and a CPU-only pass) — 0 new warnings.
+2. `make -j12 GGML_VULKAN=1 tests/test-layer-window && ./tests/test-layer-window`
    — pure mapping logic, no model/GPU needed, fails in seconds.
 3. `./scripts/smoke/all.sh` — world 1, world 2 localhost (`-lw 16,8`),
    `llama-server` world 2. With a second machine reachable over ssh:
@@ -194,7 +222,12 @@ this is a personal fork; do **not** open PRs to upstream.
 
 Prefer **GGUF Q4_K_M** quantizations (HF repo name `*-Q4_K_M.gguf`).
 Keep model files outside the repo (e.g. `/home/evm/Downloads/prima.cpp/`);
-`*.gguf` is gitignored.
+`*.gguf` is gitignored. **Large models go to `/mnt/SLAVE/GGUF/` (HDD,
+600 GB, slower R/W)** and are used in place via mmap — never copied to SSD.
+Already there: `Qwen3.5-4B/9B-UD-Q4_K_XL` (qwen35, nextn=1), `gemma-4/`
+(E2B/E4B-it + mtp-…-assistant drafts), `NVIDIA-Nemotron-3.5-Bolt-E4B`
+(gemma4), `RusMind-Momentum-4.7` (gemma4), `Qwen3-4B-Instruct`,
+`YandexGPT-5-Lite-8B` (llama), `Muse-Glimmer-1.5-30B` + `dflash-*` drafts.
 
 - Default (llama / qwen2 arch): Qwen2.5-0.5B-Instruct Q4_K_M.
 - For a new architecture, take the smallest available model in Q4_K_M
@@ -207,7 +240,10 @@ Keep model files outside the repo (e.g. `/home/evm/Downloads/prima.cpp/`);
   spill to host memory.
 - Synthetic rwkv6qwen2 for CI-ish checks: `scripts/gen_synthetic_gguf.py`
   (also `qwen2` etc.); see `scripts/smoke/tiny.sh` for the fast tier-1 set.
-Do not test with larger models.
+  Smoke scripts stay on the small models; the larger real models (qwen35
+  2B/4B/9B, gemma4 E2B/E4B) are validation targets under the Resource
+  limits section (short prompts, `-t 8`, foreground, timeout) — nothing
+  bigger than ~6 GB.
 
 ## Key commands
 

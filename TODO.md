@@ -32,7 +32,15 @@ porting checklist. Short version:
   split off the trunk at hparams load, draft tensors not loaded - MTP
   *execution* stays P2), world1 greedy == upstream on 3/4 prompts (1 flip
   at near-equal logits), PPL identical (1.4469 ± 0.03586, all 10 chunks
-  byte-for-byte), world2-local (12,12 / 23,1) == world1. Remaining tail:
+  byte-for-byte), world2-local (12,12 / 23,1) == world1. **`Qwen3.5-4B`
+  and `Qwen3.5-9B` UD-Q4_K_XL** (2026-12-26, from /mnt/SLAVE/GGUF HDD):
+  MTP skip on load (1 of 33), 4B world1 greedy first-line == upstream
+  (2/3; full 24-token text diverges after ~4 tokens at a near-tie),
+  4B world2-local (16,16, CPU-CPU) == world1, 9B world1 greedy:
+  "The capital of France is" full 24 tokens byte-identical, second prompt
+  flips at ~token 10 (cross-version kernel noise floor - no PPL runs per
+  the new resource limits, numeric parity evidence stays at 0.8B/2B).
+  Remaining tail:
   MTP execution, mrope-sections graphs (P2),
   vectorized GDN.
 - [x] **state-hybrid flake (qwen35)** — FIXED (2026-12-26). Root cause was not
