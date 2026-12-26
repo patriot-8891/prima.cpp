@@ -2156,11 +2156,17 @@ void llama_send_kv_cache_clear(struct llama_context * ctx) {
 }
 
 bool llama_kv_cache_seq_rm(struct llama_context * ctx, llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
-    bool ok = llama_kv_cache_seq_rm(ctx->kv_self, seq_id, p0, p1);
+    // hybrid models keep two caches; the recurrent cache is the restrictive one
+    // (it refuses partial state erasure) and it fails without mutating anything,
+    // so try it first - otherwise a refused partial rm would leave kv_self
+    // half-pruned while kv_recur still holds the state
     if (ctx->kv_self.hybrid) {
-        ok &= llama_kv_cache_seq_rm(ctx->kv_recur, seq_id, p0, p1);
+        if (!llama_kv_cache_seq_rm(ctx->kv_recur, seq_id, p0, p1)) {
+            return false;
+        }
+        return llama_kv_cache_seq_rm(ctx->kv_self, seq_id, p0, p1);
     }
-    return ok;
+    return llama_kv_cache_seq_rm(ctx->kv_self, seq_id, p0, p1);
 }
 
 void llama_send_kv_cache_seq_rm(struct llama_context * ctx, llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
