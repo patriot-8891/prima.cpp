@@ -52,14 +52,18 @@ porting checklist. Short version:
   2,2/3,1/1,3 + world3 1,1,2 == world1, test-state-hybrid round-trip,
   profile-tool clean, auto-scheduler. Real-model validation impossible (smallest
   Qwen3.5-MoE is 35B-A3B); NextN/MTP tensors are not loaded yet (P2).
-- [ ] **graph reuse stage 3 - world>1.** Reuse (cb39b0c) and the dynamic
-  KV-store (set_rows index inputs) now cover every dense arch ported to the
-  fork, but only `n_world == 1, rank == 0` replays graphs. Workers and masters
-  in world 2/3 rebuild per ubatch. Next: key the cache per rank/subgraph set
-  and skip reset/alloc on the worker loop too; also consider a 2-4 entry LRU
-  so interleaved server slots (-np 2) don't thrash the single-entry cache.
-  Validation: `SRV1_SSH all.sh` (world2-cross/world3-cross byte-identical),
-  llama-bench on host2 with -ngl splits.
+- [ ] **graph reuse stage 3 - short-burst warming.** llama-bench tg32 still
+  reads low because the first ~200 decodes pay page-in of the 504 MB weights
+  (probe: 41-50 ms -> 26 ms as pages get hot). Upstream effectively hides this
+  (its runs happen after other tests warm the same file). Options: touch the
+  weight buffers during llama_load_model_from_file (cheap: sequential read of
+  the mmap range), or expose --warmup in llama-bench-style tools.
+  Also: the reuse cache is single-entry by design - every rebuild reuses the
+  same buf_compute_meta, so an LRU-2 for interleaved server slots would need
+  separate metadata buffers (upstream keeps one graph too).
+  Quantified benefit of reuse (warm, real 0.8B, tg512): 27.79 -> 24.29
+  ms/token (+12.6%); remaining gap to upstream (42.6 t/s) is ~12% - the
+  repack item above.
 - [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
   design decision (see docs/model-support.md) before starting.
 - [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek

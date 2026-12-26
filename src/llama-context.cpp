@@ -2133,11 +2133,17 @@ int llama_decode_internal(
         }
 
         // graph reuse: replay the previous decode graph when its topology key
-        // matches and the KV store uses dynamic index inputs. measured on the
-        // real qwen35-0.8B: build_graph ~24 ms + sched_alloc ~25 ms per token
-        // vs ~10 ms of actual compute - this skips both on a hit.
-        const bool can_reuse = n_world == 1 && my_rank == 0 &&
-            llama_dyn_kv_store_supported(lctx.model, kv_self);
+        // matches, skipping llama_build_graph + sched_reset + sched_alloc_graph.
+        // The dynamic KV store (set_rows index inputs) makes the graph
+        // independent of kv_self.head, which is what allows the replay. On the
+        // real qwen35-0.8B this measured ~1 ms/token of build+alloc removed
+        // (and pp512 216 -> 258 t/s, because every prefill chunk rebuilds).
+        // Works for any rank/world: the cached subgraphs/sched allocations are
+        // per-context, and the ZMQ meta/tensor exchange happens outside this
+        // path.
+        static const bool reuse_disabled = getenv("PRIMA_GRAPH_REUSE_DISABLE") != nullptr;
+        const bool can_reuse = llama_dyn_kv_store_supported(lctx.model, kv_self) &&
+            !reuse_disabled;
 
         uint64_t reuse_key = 0;
         if (can_reuse) {
