@@ -893,6 +893,7 @@ enum llama_rope_type llama_rope_type(const struct llama_model * model) {
         case LLM_ARCH_QWEN3:
         case LLM_ARCH_QWEN3MOE:
         case LLM_ARCH_QWEN35: // text-only: mrope with equal section positions == neox
+        case LLM_ARCH_QWEN35MOE:
         case LLM_ARCH_OLMOE:
         case LLM_ARCH_PHI2:
         case LLM_ARCH_PHI3:
@@ -1606,6 +1607,7 @@ void llama_model_n_flops(
     const int64_t n_embd_head_k  = hparams.n_embd_head_k;
     const int64_t n_embd_head_v  = hparams.n_embd_head_v;
     const int64_t n_expert       = hparams.n_expert;
+    const int64_t n_expert_used  = hparams.n_expert_used;
     const int64_t n_pad          = flash_attn ? 256u : 32u;
     const int64_t n_kv           = std::min(n_ctx, std::max(n_pad, GGML_PAD(n_history, n_pad)));
 
@@ -1680,6 +1682,9 @@ void llama_model_n_flops(
                 break;
             case LLM_ARCH_QWEN35:
                 llm_load_qwen35_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);
+                break;
+            case LLM_ARCH_QWEN35MOE:
+                llm_load_qwen35_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false, true);
                 break;
             case LLM_ARCH_GEMMA3:
                 llm_load_gemma3_tensors(*ml, *model, ctx_map, 1, 0, n_layer_window, false);
@@ -1758,7 +1763,7 @@ void llama_model_n_flops(
                 // 2 flops per element; the elementwise ones are slightly
                 // overestimated, which is acceptable for scheduling purposes
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * ggml_nelements(cur));
-                if (blk_suffix == "ssm_out.weight" && model->arch == LLM_ARCH_QWEN35) {
+                if (blk_suffix == "ssm_out.weight" && (model->arch == LLM_ARCH_QWEN35 || model->arch == LLM_ARCH_QWEN35MOE)) {
                     // the per-token cost of the recurrent op itself, once per
                     // gated delta net layer: state decay + delta dot + rank-1
                     // update + readout ~= 8 * S*S*H_v, plus the short conv
@@ -1777,8 +1782,23 @@ void llama_model_n_flops(
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, n_embd_head_k); // norm weights
             } else if (blk_suffix == "ffn_gate_inp.weight") { // optional: expert tensors
                 count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_expert);
+            } else if (blk_suffix == "ffn_gate_inp_shexp.weight") { // shared-expert gate (qwen35moe)
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd);
+            } else if (blk_suffix == "ffn_gate_shexp.weight" || blk_suffix == "ffn_up_shexp.weight") {
+                // shared expert (qwen35moe): dense FFN half, width n_ff_shexp (or n_ff)
+                const int64_t n_ff_shexp = hparams.n_ff_shexp ? hparams.n_ff_shexp : n_ff;
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_ff_shexp);
+            } else if (blk_suffix == "ffn_down_shexp.weight") {
+                const int64_t n_ff_shexp = hparams.n_ff_shexp ? hparams.n_ff_shexp : n_ff;
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_ff_shexp);
+                n_bytes->nb_ffn_down_w = std::max(n_bytes->nb_ffn_down_w, (int64_t)ggml_nbytes(cur));
             } else if (blk_suffix == "ffn_gate_exps.weight" || blk_suffix == "ffn_down_exps.weight" || blk_suffix == "ffn_up_exps.weight") {
-                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_ff * n_expert);
+                // qwen35moe routes through n_ff_exp-wide experts; the other MoE
+                // archs use n_ff as the expert width
+                const int64_t n_ff_e = (model->arch == LLM_ARCH_QWEN35MOE)
+                    ? (hparams.n_ff_exp ? hparams.n_ff_exp : n_ff / n_expert_used)
+                    : n_ff;
+                count_n_flops (n_flops,  cur->type,     PROFILER_LAYER_BACKEND, 2 * n_embd * n_ff_e * n_expert);
             } else {
                 LLAMA_LOG_INFO("Uncaught tensor\n");
                 return;
@@ -1887,6 +1907,7 @@ bool llama_model_is_recurrent(const struct llama_model * model) {
         case LLM_ARCH_RWKV6:  return true;
         case LLM_ARCH_RWKV6QWEN2:  return true;
         case LLM_ARCH_QWEN35: return true; // hybrid: most layers are gated delta net (see llama_model_is_hybrid)
+        case LLM_ARCH_QWEN35MOE: return true; // same hybrid, MoE FFN
         default:              return false;
     }
 }

@@ -473,7 +473,8 @@ void llm_load_qwen35_tensors(
         uint32_t             n_world,
         uint32_t             my_rank,
         const uint32_t     * n_layer_window,
-        bool                 set_needed);
+        bool                 set_needed,
+        bool                 is_moe = false);
 
 void llm_load_gemma3_tensors(
         llama_model_loader & ml,

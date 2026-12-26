@@ -441,6 +441,8 @@ struct llm_build_context {
     std::vector<ggml_cgraph *> build_rwkv6qwen2();
 
     std::vector<ggml_cgraph *> build_qwen35();
+    std::vector<ggml_cgraph *> build_qwen35moe();
+    std::vector<ggml_cgraph *> build_qwen35_impl(bool is_moe);
 
     // ref: https://github.com/facebookresearch/chameleon
     // based on the original build_llama() function, changes:

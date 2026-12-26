@@ -1,5 +1,6 @@
 //
-// Qwen3.5 (hybrid gated delta net + full attention)
+// Qwen3.5 (hybrid gated delta net + full attention), dense (qwen35) and MoE
+// (qwen35moe) FFN variants
 //
 // llm_build_context::build_qwen35 - windowed (distributed) port of upstream
 // llama.cpp qwen35 graph:
@@ -10,7 +11,8 @@
 //     positions equal is equivalent); multimodal rope sections are a P2 item
 //   * recurrent states (conv + ssm) are stored in the separate kv_recur cache,
 //     one fixed-size F32 cell per sequence (rwkv6-style state slots)
-//   * post-attention norm + dense FFN, residual taken before the post-norm
+//   * post-attention norm + FFN (dense swiglu for qwen35; MoE with a sigmoid-
+//     gated shared expert for qwen35moe), residual taken before the post-norm
 //
 // the other architectures live in src/models/unsupported.cpp
 //
@@ -33,6 +35,14 @@ static struct ggml_tensor * gdn_l2_norm(
 }
 
 std::vector<ggml_cgraph *> llm_build_context::build_qwen35() {
+    return build_qwen35_impl(false);
+}
+
+std::vector<ggml_cgraph *> llm_build_context::build_qwen35moe() {
+    return build_qwen35_impl(true);
+}
+
+std::vector<ggml_cgraph *> llm_build_context::build_qwen35_impl(bool is_moe) {
     const int64_t n_seqs       = batch.n_seqs;
     const int64_t n_seq_tokens = batch.n_seq_tokens;
     GGML_ASSERT(n_seqs != 0);
@@ -352,14 +362,55 @@ std::vector<ggml_cgraph *> llm_build_context::build_qwen35() {
         cur = llm_build_norm(ctx0, sa_out, hparams, layer->attn_post_norm, NULL, LLM_NORM_RMS, cb, il);
         cb(cur, "attn_post_norm", il);
 
-        // dense FFN
-        cur = llm_build_ffn(ctx0, lctx, cur,
-                layer->ffn_up,   NULL, NULL,
-                layer->ffn_gate, NULL, NULL,
-                layer->ffn_down, NULL, NULL,
-                NULL,
-                LLM_FFN_SILU, LLM_FFN_PAR, cb, il);
-        cb(cur, "ffn_out", il);
+        // FFN: dense swiglu (qwen35) or MoE with a sigmoid-gated shared expert
+        // (qwen35moe, upstream llama_model_qwen35moe::graph::build_layer_ffn)
+        if (!is_moe) {
+            cur = llm_build_ffn(ctx0, lctx, cur,
+                    layer->ffn_up,   NULL, NULL,
+                    layer->ffn_gate, NULL, NULL,
+                    layer->ffn_down, NULL, NULL,
+                    NULL,
+                    LLM_FFN_SILU, LLM_FFN_PAR, cb, il);
+            cb(cur, "ffn_out", il);
+        } else {
+            GGML_ASSERT(layer->ffn_gate_inp != nullptr);
+
+            struct ggml_tensor * ffn_in = cur; // the MoE and the shared expert both read the post-norm input
+
+            struct ggml_tensor * moe_out = llm_build_moe_ffn(ctx0, lctx, ffn_in,
+                    layer->ffn_gate_inp,
+                    layer->ffn_up_exps,
+                    layer->ffn_gate_exps,
+                    layer->ffn_down_exps,
+                    n_expert, n_expert_used,
+                    LLM_FFN_SILU,
+                    true,  // renormalize the selected expert weights (softmax)
+                    hparams.expert_weights_scale != 0.0f, hparams.expert_weights_scale,
+                    cb, il);
+            cb(moe_out, "ffn_moe_out", il);
+            cur = moe_out;
+
+            // shared expert with its own sigmoid gate
+            if (layer->ffn_up_shexp != nullptr) {
+                struct ggml_tensor * shared_gate = llm_build_lora_mm(lctx, ctx0,
+                        layer->ffn_gate_inp_shexp, ffn_in);
+                cb(shared_gate, "shared_expert_gate", il);
+
+                shared_gate = ggml_sigmoid(ctx0, ggml_cont(ctx0, shared_gate));
+                cb(shared_gate, "shared_expert_gate_sigmoid", il);
+
+                struct ggml_tensor * shexp = llm_build_ffn(ctx0, lctx, ffn_in,
+                        layer->ffn_up_shexp,   NULL, NULL,
+                        layer->ffn_gate_shexp, NULL, NULL,
+                        layer->ffn_down_shexp, NULL, NULL,
+                        NULL,
+                        LLM_FFN_SILU, LLM_FFN_PAR, cb, il);
+                cb(shexp, "ffn_shexp", il);
+
+                cur = ggml_add(ctx0, cur, ggml_mul(ctx0, shexp, shared_gate));
+            }
+            cb(cur, "ffn_out", il);
+        }
 
         cur = ggml_add(ctx0, cur, ffn_residual);
         cb(cur, "post_ffn", il);

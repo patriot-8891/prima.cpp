@@ -95,8 +95,11 @@ def write_model(out, arch, h, tensors, embd_f16=False, extra_kv=None):
 
     for name, arr in tensors:
         a = np.ascontiguousarray(arr)
-        is_elementwise = name.endswith('norm.weight') or name.endswith('.bias')
-        keep_f32 = is_elementwise or (not embd_f16 and (name.startswith('token_embd') or name == 'output.weight'))
+        is_elementwise = name.endswith('norm.weight') or name.endswith('.bias') or name.endswith('.ssm_a')
+        # real qwen35 GGUFs store the conv kernel and the decay vector in F32
+        # (upstream ggml_ssm_conv / the mul below require F32 inputs)
+        is_ssm_f32 = 'ssm_conv1d' in name or 'ssm_a' in name
+        keep_f32 = is_elementwise or is_ssm_f32 or (not embd_f16 and (name.startswith('token_embd') or name == 'output.weight'))
         if not keep_f32:
             a = a.astype(np.float16)  # non-embedding tensors are F16 by default
         w.add_tensor(name, a)
@@ -398,6 +401,7 @@ def gen_qwen35(out, embd_f16=False, variant='base'):
         ('qwen35.ssm.state_size', S),
         ('qwen35.ssm.time_step_rank', V),
         ('qwen35.ssm.group_count', K),
+        ('qwen35.rope.dimension_sections', [3, 3, 2, 0]),  # required by upstream; equal text positions == neox
     ]
     if variant == 'interval':
         extra_kv.append(('qwen35.full_attention_interval', 4))
@@ -405,6 +409,70 @@ def gen_qwen35(out, embd_f16=False, variant='base'):
         extra_kv.append(('qwen35.attention.recurrent_layers',
                          [1 if (i + 1) % 4 != 0 else 0 for i in range(n_layer)]))
     write_model(out, 'qwen35', h, t, embd_f16, extra_kv)
+
+
+def gen_qwen35moe(out, embd_f16=False):
+    # qwen35 hybrid (GDN + full attention) with a MoE FFN: 4 routed experts
+    # (2 used) + 1 sigmoid-gated shared expert. Geometry matches the upstream
+    # llama_model_qwen35moe loader.
+    h = dict(n_layer=4, n_embd=64, n_head=8, n_head_kv=2, head_dim=16, n_ff=64,
+             d_state=16, n_group=2, dt_rank=4, d_conv=4,
+             n_expert=4, n_expert_used=2, n_ff_exp=32, n_ff_shexp=64)
+    E, HKV, D = h['n_embd'], h['n_head_kv'], h['head_dim']
+    S, K, V, DC = h['d_state'], h['n_group'], h['dt_rank'], h['d_conv']
+    key_dim, value_dim = S * K, S * V
+    conv_dim = key_dim * 2 + value_dim
+    t = [('token_embd.weight', rnd((258, E))),
+         ('output_norm.weight', rnd((E,), 0.1)),
+         ('output.weight', rnd((258, E)))]
+    for i in range(h['n_layer']):
+        recr = (i + 1) % 4 != 0  # layer 3 is full attention
+        t += [
+            (f'blk.{i}.attn_norm.weight', rnd((E,), 0.1)),
+            (f'blk.{i}.post_attention_norm.weight', rnd((E,), 0.1)),
+        ]
+        if recr:
+            t += [
+                (f'blk.{i}.attn_qkv.weight', rnd((conv_dim, E))),
+                (f'blk.{i}.attn_gate.weight', rnd((value_dim, E))),
+                (f'blk.{i}.ssm_conv1d.weight', rnd((conv_dim, DC))),  # ggml ne = {DC, conv_dim}
+                (f'blk.{i}.ssm_dt.bias', rnd((V,), 0.1)),
+                (f'blk.{i}.ssm_a', rnd((V,), 0.1) - 4.0),  # -exp(A_log), negative decay
+                (f'blk.{i}.ssm_beta.weight', rnd((V, E))),
+                (f'blk.{i}.ssm_alpha.weight', rnd((V, E))),
+                (f'blk.{i}.ssm_norm.weight', rnd((S,), 0.1)),
+                (f'blk.{i}.ssm_out.weight', rnd((E, value_dim))),
+            ]
+        else:
+            t += [
+                (f'blk.{i}.attn_q.weight', rnd((h['n_head'] * D * 2, E))),  # fused Q + gate
+                (f'blk.{i}.attn_k.weight', rnd((HKV * D, E))),
+                (f'blk.{i}.attn_v.weight', rnd((HKV * D, E))),
+                (f'blk.{i}.attn_output.weight', rnd((E, h['n_head'] * D))),
+                (f'blk.{i}.attn_q_norm.weight', rnd((D,), 0.1)),
+                (f'blk.{i}.attn_k_norm.weight', rnd((D,), 0.1)),
+            ]
+        # MoE FFN (GGUF writer reverses dims)
+        t += [
+            (f'blk.{i}.ffn_gate_inp.weight', rnd((h['n_expert'], E))),
+            (f'blk.{i}.ffn_gate_exps.weight', rnd((h['n_expert'], h['n_ff_exp'], E))),
+            (f'blk.{i}.ffn_down_exps.weight', rnd((h['n_expert'], E, h['n_ff_exp']))),
+            (f'blk.{i}.ffn_up_exps.weight', rnd((h['n_expert'], h['n_ff_exp'], E))),
+            (f'blk.{i}.ffn_gate_inp_shexp.weight', rnd((E,))),
+            (f'blk.{i}.ffn_gate_shexp.weight', rnd((h['n_ff_shexp'], E))),
+            (f'blk.{i}.ffn_down_shexp.weight', rnd((E, h['n_ff_shexp']))),
+            (f'blk.{i}.ffn_up_shexp.weight', rnd((h['n_ff_shexp'], E))),
+        ]
+    extra_kv = [
+        ('qwen35moe.ssm.conv_kernel', DC),
+        ('qwen35moe.ssm.inner_size', value_dim),
+        ('qwen35moe.ssm.state_size', S),
+        ('qwen35moe.ssm.time_step_rank', V),
+        ('qwen35moe.ssm.group_count', K),
+        ('qwen35moe.attention.recurrent_layers', [1, 1, 1, 0]),
+        ('qwen35moe.rope.dimension_sections', [3, 3, 2, 0]),  # required by upstream; equal text positions == neox
+    ]
+    write_model(out, 'qwen35moe', h, t, embd_f16, extra_kv)
 
 
 def main():
@@ -426,6 +494,8 @@ def main():
         gen_gemma3(out, embd_f16)
     elif arch == 'qwen35':
         gen_qwen35(out, embd_f16)
+    elif arch == 'qwen35moe':
+        gen_qwen35moe(out, embd_f16)
     elif arch.startswith('qwen35-'):
         # fixture variants: qwen35-fused / qwen35-interval / qwen35-tied
         gen_qwen35(out, embd_f16, arch[len('qwen35-'):])

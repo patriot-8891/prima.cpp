@@ -41,6 +41,15 @@ porting checklist. Short version:
   Verified: `tests/test-state-hybrid` 50/50 passes (was flaky before), full
   `SRV1_SSH all.sh` green. Fork-wide: this also affects the non-hybrid
   recurrent seq restore path - the fix covers both.
+- [x] **qwen35moe** — DONE (2026-12-26, branch `qwen35moe`): shares the qwen35
+  ops/loader/graph (`build_qwen35_impl(is_moe)`, `llm_load_qwen35_tensors
+  (…, is_moe)`); MoE FFN = softmax routing with renormalized top-k weights
+  (`expert_weights_scale` honored) + sigmoid-gated shared expert. Validated:
+  synthetic fixture greedy == upstream `/usr/bin/llama-completion`
+  (`scripts/smoke/qwen35moe.sh`, wired into `all.sh`), world2 splits
+  2,2/3,1/1,3 + world3 1,1,2 == world1, test-state-hybrid round-trip,
+  profile-tool clean, auto-scheduler. Real-model validation impossible (smallest
+  Qwen3.5-MoE is 35B-A3B); NextN/MTP tensors are not loaded yet (P2).
 - [ ] **gemma4** (P1) — no new ops but shared-KV layers need a world>1
   design decision (see docs/model-support.md) before starting.
 - [ ] Longer tail (glm4, olmo2, exaone4, smollm3, mamba2, rwkv7, deepseek

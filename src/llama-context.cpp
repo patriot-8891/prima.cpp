@@ -810,7 +810,7 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
 
     llm.init();
 
-    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3 || model.arch == LLM_ARCH_QWEN35) && "this model is currently not supported.\n");
+    GGML_ASSERT((model.arch == LLM_ARCH_LLAMA || model.arch == LLM_ARCH_QWEN || model.arch == LLM_ARCH_QWEN2 || model.arch == LLM_ARCH_QWEN2MOE || model.arch == LLM_ARCH_QWEN3 || model.arch == LLM_ARCH_QWEN3MOE || model.arch == LLM_ARCH_RWKV6QWEN2 || model.arch == LLM_ARCH_GEMMA3 || model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE) && "this model is currently not supported.\n");
 
     switch (model.arch) {
         case LLM_ARCH_LLAMA:
@@ -1012,6 +1012,10 @@ std::vector<struct ggml_cgraph *> llama_build_graph(
         case LLM_ARCH_QWEN35:
             {
                 result = llm.build_qwen35();
+            } break;
+        case LLM_ARCH_QWEN35MOE:
+            {
+                result = llm.build_qwen35moe();
             } break;
         case LLM_ARCH_CHAMELEON:
             {

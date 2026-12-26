@@ -679,8 +679,15 @@ void llm_load_hparams(
                 }
             } break;
         case LLM_ARCH_QWEN35:
+        case LLM_ARCH_QWEN35MOE:
             {
                 ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
+
+                // MoE FFN (qwen35moe): routed expert width and the shared-expert width
+                if (model.arch == LLM_ARCH_QWEN35MOE) {
+                    ml.get_key(LLM_KV_EXPERT_FEED_FORWARD_LENGTH, hparams.n_ff_exp, false);
+                    ml.get_key(LLM_KV_EXPERT_SHARED_FEED_FORWARD_LENGTH, hparams.n_ff_shexp, false);
+                }
 
                 // linear attention (gated delta net) parameters (all required, as upstream)
                 ml.get_key(LLM_KV_SSM_CONV_KERNEL,    hparams.ssm_d_conv);
@@ -2527,7 +2534,8 @@ void llm_load_qwen35_tensors(
     uint32_t             n_world,
     uint32_t             my_rank,
     const uint32_t     * n_layer_window,
-    bool                 set_needed) {
+    bool                 set_needed,
+    bool                 is_moe) {
     const auto tn = LLM_TN(model.arch);
 
     ggml_context * ctx_input        = nullptr;
@@ -2623,10 +2631,30 @@ void llm_load_qwen35_tensors(
             layer.ssm_out  = ml.create_tensor(ctx_split, tn(LLM_TENSOR_SSM_OUT,  "weight", i), {value_dim, n_embd}, 0, set_needed);
         }
 
-        // feed-forward
-        layer.ffn_gate = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd, n_ff}, 0, set_needed);
-        layer.ffn_down = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0, set_needed);
-        layer.ffn_up   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff}, 0, set_needed);
+        // feed-forward: dense (qwen35) or MoE with a shared expert (qwen35moe)
+        if (!is_moe) {
+            layer.ffn_gate = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd, n_ff}, 0, set_needed);
+            layer.ffn_down = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0, set_needed);
+            layer.ffn_up   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff}, 0, set_needed);
+        } else {
+            const int64_t n_expert       = hparams.n_expert;
+            const int64_t n_expert_used  = hparams.n_expert_used;
+            const int64_t n_ff_exp       = hparams.n_ff_exp ? hparams.n_ff_exp : n_ff / n_expert_used;
+            const int64_t n_ff_shexp     = hparams.n_ff_shexp ? hparams.n_ff_shexp : n_ff;
+
+            layer.ffn_gate_inp = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_GATE_INP, "weight", i), {n_embd, n_expert}, 0, set_needed);
+
+            layer.ffn_gate_exps = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_GATE_EXPS, "weight", i), {  n_embd, n_ff_exp, n_expert}, 0, set_needed);
+            layer.ffn_down_exps = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", i), {n_ff_exp,   n_embd, n_expert}, 0, set_needed);
+            layer.ffn_up_exps   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP_EXPS,   "weight", i), {  n_embd, n_ff_exp, n_expert}, 0, set_needed);
+
+            // shared expert with its own sigmoid gate (ffn_gate_inp_shexp -> 1 value per token)
+            layer.ffn_gate_inp_shexp = ml.create_tensor(ctx_layer, tn(LLM_TENSOR_FFN_GATE_INP_SHEXP, "weight", i), {n_embd}, 0, set_needed);
+
+            layer.ffn_gate_shexp = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_GATE_SHEXP, "weight", i), {    n_embd, n_ff_shexp}, 0, set_needed);
+            layer.ffn_up_shexp   = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_UP_SHEXP,   "weight", i), {    n_embd, n_ff_shexp}, 0, set_needed);
+            layer.ffn_down_shexp = ml.create_tensor(ctx_split, tn(LLM_TENSOR_FFN_DOWN_SHEXP, "weight", i), {n_ff_shexp,     n_embd}, 0, set_needed);
+        }
     }
 }
 
@@ -3453,6 +3481,9 @@ static bool llm_load_tensors_impl(
                 break;
             case LLM_ARCH_QWEN35:
                 llm_load_qwen35_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);
+                break;
+            case LLM_ARCH_QWEN35MOE:
+                llm_load_qwen35_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true, true);
                 break;
             case LLM_ARCH_QWEN2MOE:
                 llm_load_qwen2moe_tensors(ml, model, ctx_map, n_world, my_rank, n_layer_window, true);

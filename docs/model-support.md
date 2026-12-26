@@ -20,14 +20,10 @@ Legend:
 | qwen / qwen2 / qwen2moe / qwen3 / qwen3moe | ✅ | ✅ | |
 | rwkv6qwen2 | ✅ | ✅ | recurrent reference pattern |
 | **gemma3** | ✅ | ✅ | hybrid SWA (pattern 6), QK-norm, post-norms, optional final softcap; `LLM_KV_ROPE_FREQ_BASE_SWA`, `LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN` (bool array or scalar). Validated: world1/world2-local (9,9 / 1,17 / 17,1) / world2-cross, Vulkan world1+world2, auto-scheduler (no `-lw`), == `/usr/bin/llama-completion` greedy output |
-| **qwen35** | ✅ | ✅ | hybrid gated delta net + full attention (`attention.recurrent_layers` / `full_attention_interval=4`), fused Q+gate projector with QK-norm, neox rope (mrope sections P2), `qwen35` pre-tokenizer. Two KV caches: `kv_self` (attention layers) + `kv_recur` (conv/ssm state, F32, fixed cell per seq); state save/load supported (`scripts/smoke/qwen35-state.sh`, `tests/test-state-hybrid` incl. multi-seq); MTP/nextn and rope_sections are P2. Validated: synthetic fixtures (base / fused / interval / tied, `scripts/smoke/qwen35.sh`) world1 == world2-local; **real `Qwen3.5-0.8B` Q4_0**: world1 CPU == `/usr/bin/llama-completion` (5/5 greedy prompts), world1 GPU (Vulkan `-ngl 99`) == CPU, world2-local splits (12,12 / 16,8 / 23,1 / 14,10 / 20,4) == world1, chunked prefill (-b 16), auto-scheduler (no `-lw`) |
+| **qwen35** | ✅ | ✅ | hybrid gated delta net + full attention (`attention.recurrent_layers` / `full_attention_interval=4`), fused Q+gate projector with QK-norm, neox rope (mrope sections P2), `qwen35` pre-tokenizer. Two KV caches: `kv_self` (attention layers) + `kv_recur` (conv/ssm state, F32, fixed cell per seq); state save/load supported (`scripts/smoke/qwen35-state.sh`, `tests/test-state-hybrid` incl. multi-seq); MTP/nextn and rope_sections are P2. Validated: synthetic fixtures (base / fused / interval / tied, `scripts/smoke/qwen35.sh`) world1 == world2-local, base fixture greedy == `/usr/bin/llama-completion`; **real `Qwen3.5-0.8B` Q4_0**: world1 CPU == `/usr/bin/llama-completion` (5/5 greedy prompts), world1 GPU (Vulkan `-ngl 99`) == CPU, world2-local splits (12,12 / 16,8 / 23,1 / 14,10 / 20,4) == world1, chunked prefill (-b 16), auto-scheduler (no `-lw`) |
+| **qwen35moe** | ✅ | ✅ | qwen35 hybrid + MoE FFN: routed experts (softmax, renormalized, `expert_weights_scale` honored) + sigmoid-gated shared expert; same dual KV caches / state save-load / profiler support. Validated: synthetic fixture greedy == `/usr/bin/llama-completion` reference (`scripts/smoke/qwen35moe.sh`), world2-local (2,2 / 3,1 / 1,3) + world3 (1,1,2) == world1, `test-state-hybrid` round-trip, profile-tool clean, auto-scheduler (no `-lw`). Real Qwen3.5-MoE checkpoints start at 35B-A3B (no small variant) - not validated on real weights |
 
-## Missing (135)
-
-### P0 — next sessions
-| Arch | LOC | New ggml ops | Test model | Notes |
-|---|---|---|---|---|
-| qwen35moe | ~800 | same as qwen35 | synthetic | qwen35 + MoE FFN |
+## Missing (134)
 
 ### P1
 | Arch | LOC | New ggml ops | Test model | Notes |
