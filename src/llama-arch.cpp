@@ -146,6 +146,7 @@ const std::map<llm_kv, const char *> LLM_KV_NAMES = {
     { LLM_KV_SSM_GROUP_COUNT,               "%s.ssm.group_count" },
     { LLM_KV_ATTENTION_RECURRENT_LAYERS,    "%s.attention.recurrent_layers" },
     { LLM_KV_FULL_ATTENTION_INTERVAL,       "%s.full_attention_interval" },
+    { LLM_KV_NEXTN_PREDICT_LAYERS,          "%s.nextn_predict_layers"    },
     { LLM_KV_ROPE_DIMENSION_SECTIONS,       "%s.rope.dimension_sections" },
 
     { LLM_KV_WKV_HEAD_SIZE,                 "%s.wkv.head_size" },

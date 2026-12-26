@@ -27,7 +27,13 @@ porting checklist. Short version:
   and world3-cross (8,8,8) with the real model on srv1 (portable SSE worker,
   greedy == world1), server checks (`scripts/smoke/qwen35-server.sh`: `-np 2`
   concurrent slots, prompt-cache reuse, `/slots`, SIGTERM exit 0; on the real
-  model the chat template renders and answers correctly). Remaining tail: MTP/nextn and mrope-sections graphs (P2),
+  model the chat template renders and answers correctly). **Real `Qwen3.5-2B`
+  Q4_K_M** (2026-12-26): NextN/MTP block-load tolerance (`n_layer_nextn`
+  split off the trunk at hparams load, draft tensors not loaded - MTP
+  *execution* stays P2), world1 greedy == upstream on 3/4 prompts (1 flip
+  at near-equal logits), PPL identical (1.4469 ± 0.03586, all 10 chunks
+  byte-for-byte), world2-local (12,12 / 23,1) == world1. Remaining tail:
+  MTP execution, mrope-sections graphs (P2),
   vectorized GDN.
 - [x] **state-hybrid flake (qwen35)** — FIXED (2026-12-26). Root cause was not
   the hybrid code itself: `llama_sbatch::n_tokens` / `n_embd`

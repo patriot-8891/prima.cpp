@@ -360,6 +360,9 @@ void llm_load_hparams(
     ml.get_key(LLM_KV_CONTEXT_LENGTH,    hparams.n_ctx_train);
     ml.get_key(LLM_KV_EMBEDDING_LENGTH,  hparams.n_embd);
     ml.get_key(LLM_KV_BLOCK_COUNT,       hparams.n_layer);
+    // qwen35 GGUFs count the NextN/MTP draft block(s) inside block_count; the
+    // trunk shrinks by that amount after the per-layer arrays are read
+    ml.get_key(LLM_KV_NEXTN_PREDICT_LAYERS, hparams.n_layer_nextn, false);
     ml.get_key(LLM_KV_EXPERT_COUNT,      hparams.n_expert,      false);
     ml.get_key(LLM_KV_EXPERT_USED_COUNT, hparams.n_expert_used, false);
 
@@ -383,6 +386,16 @@ void llm_load_hparams(
     hparams.n_head_kv_arr = hparams.n_head_arr;
 
     ml.get_key_or_arr(LLM_KV_ATTENTION_HEAD_COUNT_KV, hparams.n_head_kv_arr, hparams.n_layer, false);
+
+    // split the NextN/MTP draft block(s) off the trunk (qwen35 series). MTP is
+    // not implemented in this fork: the draft block's tensors are simply not
+    // loaded, the rest of the code works with the trunk layer count.
+    if (hparams.n_layer_nextn > 0) {
+        GGML_ASSERT(hparams.n_layer_nextn < hparams.n_layer);
+        LLAMA_LOG_INFO("%s: %u NextN/MTP block(s) out of %u total are skipped - MTP is not implemented in this fork\n",
+                __func__, hparams.n_layer_nextn, hparams.n_layer);
+        hparams.n_layer -= hparams.n_layer_nextn;
+    }
 
     bool rope_finetuned = false;
     ml.get_key(LLM_KV_ROPE_SCALING_FINETUNED, rope_finetuned, false);

@@ -98,6 +98,10 @@ struct llama_hparams {
     // hybrid recurrent/attention layer mix (qwen35): bit per layer, 256 layers max
     uint64_t recr_mask[4] = {0, 0, 0, 0};
 
+    // NextN/MTP draft layers reported inside block_count (qwen35 series); the
+    // fork loads and executes only the trunk (n_layer - n_layer_nextn)
+    uint32_t n_layer_nextn = 0;
+
     // mrope sections (t, h, w, e); all-zero means plain rope
     uint32_t rope_sections[4] = {0, 0, 0, 0};
 
@@ -168,6 +172,8 @@ struct llama_hparams {
             if (this->recr_mask[i]     != other.recr_mask[i])     return true;
             if (this->rope_sections[i] != other.rope_sections[i]) return true;
         }
+
+        if (this->n_layer_nextn != other.n_layer_nextn) return true;
 
         if (this->rescale_every_n_layers != other.rescale_every_n_layers) return true;
         if (this->time_mix_extra_dim     != other.time_mix_extra_dim)     return true;

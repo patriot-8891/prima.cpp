@@ -155,6 +155,7 @@ enum llm_kv {
     // hybrid recurrent/attention layer mix (qwen35)
     LLM_KV_ATTENTION_RECURRENT_LAYERS,
     LLM_KV_FULL_ATTENTION_INTERVAL,
+    LLM_KV_NEXTN_PREDICT_LAYERS,
     LLM_KV_ROPE_DIMENSION_SECTIONS,
 
     LLM_KV_WKV_HEAD_SIZE,
