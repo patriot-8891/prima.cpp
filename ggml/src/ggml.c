@@ -17755,6 +17755,9 @@ static void ggml_compute_forward_gated_delta_net(
 
             // decay the state: S[i][j] *= exp(g[i])
             if (kda) {
+                // per-dim gate (KDA): column i of the state scales by exp(g[i]),
+                // i.e. a strided update over every row - keep it scalar, it is not
+                // the qwen35 path (qwen35 uses the scalar gate below)
                 for (int64_t i = 0; i < S_v; ++i) {
                     const float decay = expf(g_d[i]);
                     for (int64_t j = 0; j < S_v; ++j) {
@@ -17762,32 +17765,30 @@ static void ggml_compute_forward_gated_delta_net(
                     }
                 }
             } else {
-                const float decay = expf(g_d[0]);
-                for (int64_t i = 0; i < S_v * S_v; ++i) {
-                    s_out[i] *= decay;
-                }
+                // scalar gate: uniform decay, ggml_vec_scale_f32 is SIMD/FMA
+                ggml_vec_scale_f32((int)(S_v * S_v), s_out, expf(g_d[0]));
             }
 
-            // delta rule: delta[j] = (v[j] - sum_i S[i][j] * k[i]) * beta
-            for (int64_t j = 0; j < S_v; ++j) {
-                float sum = 0.0f;
-                for (int64_t i = 0; i < S_v; ++i) {
-                    sum += s_out[j * S_v + i] * k_d[i];
-                }
-                const float delta_j = (v_d[j] - sum) * beta_val;
-                // S[i][j] += k[i] * delta[j]
-                for (int64_t i = 0; i < S_v; ++i) {
-                    s_out[j * S_v + i] += k_d[i] * delta_j;
-                }
-            }
-
-            // attn_out[j] = scale * sum_i S[i][j] * q[i]
+            // delta rule + rank-1 update + readout. The state is stored row-
+            // transposed (s_out[j*S_v + i] = S[i][j]) and row j only ever
+            // interacts with row j, so the three passes upstream runs over all
+            // rows can be fused per row without changing the arithmetic:
+            //   delta_j = (v[j] - dot(row_j, k)) * beta
+            //   row_j  += k * delta_j
+            //   out[j]  = dot(row_j, q) * scale
+            // using the SIMD ggml_vec_dot_f32 / ggml_vec_mad_f32 helpers.
             float * attn_data = attn_out_base + (iv3 * n_tokens * H + t * H + iv1) * S_v;
             for (int64_t j = 0; j < S_v; ++j) {
+                float * row = &s_out[j * S_v];
+
                 float sum = 0.0f;
-                for (int64_t i = 0; i < S_v; ++i) {
-                    sum += s_out[j * S_v + i] * q_d[i];
-                }
+                ggml_vec_dot_f32((int)S_v, &sum, 0, row, 0, k_d, 0, 1);
+                const float delta_j = (v_d[j] - sum) * beta_val;
+
+                ggml_vec_mad_f32((int)S_v, row, k_d, delta_j);
+
+                sum = 0.0f;
+                ggml_vec_dot_f32((int)S_v, &sum, 0, row, 0, q_d, 0, 1);
                 attn_data[j] = sum * scale;
             }
         }

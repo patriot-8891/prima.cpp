@@ -108,6 +108,17 @@ porting checklist. Short version:
 
 ## Performance / numerics
 
+- [ ] **qwen35 decode is ~40% slower than upstream (25 vs 39 tok/s on the real
+  0.8B Q4_0)** — measured 2026-12-26. NOT the GDN kernel: porting it to
+  `ggml_vec_dot_f32`/`ggml_vec_mad_f32` (commit on `research`) barely moved it.
+  A control run on qwen2.5-0.5b Q4_K_M shows fork 61.2 vs ref 65.3 tok/s, so
+  the gap is qwen35-specific: the tied Q8_0 `token_embd` used as lm_head reads
+  ~262 MB per token (bandwidth-bound), and this fork's `ggml_vec_dot_q8_0_q8_0`
+  / Q4_0 kernels are from the older llama.cpp baseline. Options: port the newer
+  AVX2/AVX-VNNI q8_0/q4_0 dot kernels from upstream, or graph reuse for decode.
+  Fork-wide issue (affects every tied-embedding model), tracked here because
+  qwen3.5 GGUFs are tied by default.
+
 - [ ] **AVX2/AVX512 FMA + multi-threaded GLA** (`ggml_gated_linear_attn`).
   The fork's `ggml_compute_forward_gated_linear_attn_f32`
   (ggml/src/ggml.c) is a scalar single-threaded port (identical math to
